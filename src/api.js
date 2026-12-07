@@ -1,0 +1,139 @@
+// 平板端统一数据层
+// - 列表/搜索：抓官网 SSR 数据（经 CapacitorHttp 绕过 CORS）
+// - 取分集/播放地址/解密：复用桌面版签名模块（已打包成浏览器 bundle）
+import axios from './shims/axios.js';
+import appSource from './native/app-source.bundle.js';
+const { fetchAppEpisodeList, fetchAppPlayUrl } = appSource;
+import { contentKeyToBuffer, decryptMp4Buffer } from './native/decrypt.js';
+
+const SITE = 'https://hongguoduanju.com';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+const CATEGORIES = [
+  { slug: 'real-drama', label: '真人剧' },
+  { slug: 'comic-drama', label: '漫剧' },
+  { slug: 'ai-drama', label: 'AI剧' },
+  { slug: 'comic', label: '漫画' },
+];
+
+// ---------- 官网 SSR 解析 ----------
+function unescapeJsonString(s) {
+  try { return JSON.parse('"' + s + '"'); } catch (_) { return s; }
+}
+
+/** 从 SSR HTML 的 recommendList 里解析剧集卡片 */
+function parseRecommendList(html) {
+  const out = [];
+  const re = /"series_id":"(\d{6,})"/g;
+  let m;
+  const seen = new Set();
+  while ((m = re.exec(html))) {
+    const sid = m[1];
+    if (seen.has(sid)) continue;
+    seen.add(sid);
+    const chunk = html.slice(m.index, m.index + 4000);
+    const nameM = chunk.match(/"series_name":"((?:[^"\\]|\\.)*)"/);
+    if (!nameM) continue;
+    const coverM = chunk.match(/"series_cover":"((?:[^"\\]|\\.)*)"/);
+    const introM = chunk.match(/"series_intro":"((?:[^"\\]|\\.)*)"/);
+    const epM = chunk.match(/"episode_cnt":(\d+)/);
+    const ratingM = html.slice(Math.max(0, m.index - 600), m.index).match(/"rating":([0-9.]+)/);
+    // 标签
+    const tags = [];
+    const tagM = chunk.match(/"tags":\[([^\]]*)\]/);
+    if (tagM) for (const t of tagM[1].match(/"((?:[^"\\]|\\.)*)"/g) || []) tags.push(unescapeJsonString(t.slice(1, -1)));
+    out.push({
+      series_id: sid,
+      series_title: unescapeJsonString(nameM[1]),
+      cover: coverM ? unescapeJsonString(coverM[1]).replace(/\\\//g, '/') : '',
+      intro: introM ? unescapeJsonString(introM[1]) : '',
+      episode_count: epM ? parseInt(epM[1], 10) : 0,
+      rating: ratingM ? parseFloat(ratingM[1]) : 0,
+      tags: tags.slice(0, 4),
+    });
+  }
+  return out;
+}
+
+async function fetchHtml(url) {
+  const res = await axios.get(url, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9' },
+    responseType: 'text', timeout: 15000,
+  });
+  return typeof res.data === 'string' ? res.data : '';
+}
+
+export async function getCategories() { return CATEGORIES; }
+
+/** 分类浏览：genre=题材slug, page=页码 */
+export async function browseList({ category = 'real-drama', genre = '', page = 1 } = {}) {
+  let url = `${SITE}/category/${category}`;
+  if (genre) url += `/${genre}`;
+  if (page > 1) url += `?page=${page}`;
+  const html = await fetchHtml(url);
+  const results = parseRecommendList(html);
+  let genres = [];
+  const seen = new Set();
+  for (const mm of html.matchAll(/href="\/category\/[a-z0-9-]+\/([a-z0-9-]+)"[^>]*>([^<]{1,8})</g)) {
+    const slug = mm[1], label = mm[2].trim();
+    if (slug && label && !seen.has(slug)) { seen.add(slug); genres.push({ slug, label }); }
+  }
+  let totalPages = 1;
+  const pm = html.match(/"totalPages":(\d+)/) || html.match(/[?&]page=(\d+)/g);
+  if (pm) totalPages = parseInt(pm[1] || pm[pm.length - 1].match(/\d+/)[0], 10) || 1;
+  return { results, genres, totalPages, total: results.length };
+}
+
+/** 搜索：官网 /search/{关键词} */
+export async function searchSeries(keyword) {
+  const url = `${SITE}/search/${encodeURIComponent(keyword)}`;
+  const html = await fetchHtml(url);
+  let results = parseRecommendList(html);
+  // 搜索页 SSR 可能没有 recommendList，兜底从内嵌数据里找 series_id + series_name
+  if (!results.length) {
+    const re = /"series_id":"?(\d{6,})"?[^{}]{0,400}?"series_name":"((?:[^"\\]|\\.)*)"/g;
+    let m; const seen = new Set();
+    while ((m = re.exec(html))) {
+      if (seen.has(m[1])) continue; seen.add(m[1]);
+      results.push({ series_id: m[1], series_title: unescapeJsonString(m[2]), cover: '', intro: '', episode_count: 0, rating: 0, tags: [] });
+    }
+  }
+  return { results };
+}
+
+/** 取分集列表（签名接口，可拿全集） */
+export async function getEpisodes(seriesId) {
+  const data = await fetchAppEpisodeList(String(seriesId), { deadline: Date.now() + 20000 });
+  return data; // { series_id, series_title, total, episodes:[{vid,vid_index,title,cover}] }
+}
+
+/** 取单集播放地址 + 解密 key */
+export async function getPlayInfo(vid, seriesId, vidIndex) {
+  const info = await fetchAppPlayUrl(String(vid), {
+    deadline: Date.now() + 20000, quality: 'auto',
+    seriesId, vidIndex,
+  });
+  return {
+    url: info.url,
+    codec: info.codec || '',
+    keyBuffer: contentKeyToBuffer(info.contentKey),
+    userAgent: info.userAgent || '',
+  };
+}
+
+/** 下载并解密一集，返回 Blob（可播放） */
+export async function fetchDecryptedEpisode(playInfo, onProgress) {
+  const res = await axios.get(playInfo.url, {
+    responseType: 'arraybuffer', timeout: 120000,
+    headers: playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {},
+    onDownloadProgress: onProgress,
+  });
+  let buf = new Uint8Array(res.data);
+  if (playInfo.keyBuffer) {
+    const Buffer = globalThis.Buffer;
+    const data = Buffer.from(buf);
+    const decrypted = decryptMp4Buffer(data, playInfo.keyBuffer);
+    buf = new Uint8Array(decrypted.buffer, decrypted.byteOffset, decrypted.byteLength);
+  }
+  return new Blob([buf], { type: 'video/mp4' });
+}

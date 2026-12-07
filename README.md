@@ -1,0 +1,90 @@
+# 红果短剧平板版（Android APK）
+
+把桌面版的「浏览 / 搜索 / 播放」复刻到平板上，通过 GitHub Actions 云端自动构建 APK。
+
+## 功能
+
+- **浏览**：分类（真人剧/漫剧/AI剧/漫画）+ 题材筛选，卡片带简介/评分/标签
+- **搜索**：按剧名搜索
+- **播放**：在线取源（1080P HEVC）+ 自动解密 + 选集，播放前先加载到内存
+
+## 工作原理
+
+- 列表/搜索：抓取官网 `hongguoduanju.com` 的服务端渲染数据
+- 取源/解密：复用桌面版签名模块（`app-source` 等），通过 esbuild + 浏览器 shim 打包，走 Capacitor 原生 HTTP 绕过跨域
+- 视频是加密的（CENC-AES-CTR），播放前需在设备内存里解密，每集约需数秒
+
+## 已知限制
+
+- 每集播放前要下载并解密，首次约几秒到十几秒（取决于网络和平板性能）
+- 片源是 HEVC 编码，少数不支持 HEVC 硬解的平板可能无法播放（播放器会提示）
+- 视频只在内存缓存，退出应用后需重新加载；不支持保存到本地
+
+## 构建 APK（云端）
+
+### 第一步：创建 GitHub 仓库
+
+1. 打开 https://github.com/new
+2. 仓库名随便填，比如 `hongguo-tablet`，选 **Public**
+3. **不要**勾选 "Add a README"（本地已有）
+4. 点 Create repository
+
+### 第二步：推送代码
+
+在项目目录 `D:\hongguo-tablet` 打开命令行，执行（把 `你的用户名` 换成你的）：
+
+```
+git init
+git add .
+git commit -m "init"
+git remote add origin https://github.com/你的用户名/hongguo-tablet.git
+git branch -M main
+git push -u origin main
+```
+
+> 如果提示输入用户名密码：用户名填 GitHub 账号，密码要用 **Personal Access Token**（不是登录密码）。
+> 生成方法：GitHub 头像 → Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token，勾选 `repo` 权限。
+
+### 第三步：等待构建并下载 APK
+
+1. 打开你的仓库页面，点顶部 **Actions** 标签
+2. 会看到 "Build Android APK" 正在运行（黄色圆点），点进去看进度
+3. 完成后（绿色对勾），滑到页面底部 **Artifacts** 区域，点 `hongguo-tablet-apk` 下载
+4. 解压得到一个 `.apk` 文件
+
+### 第四步：安装到平板
+
+- 把 APK 传到平板（U 盘 / 微信 / 网盘都行），点开安装
+- 首次安装需要在系统设置里允许「安装未知来源应用」
+- 安装后打开即可用
+
+## 重新构建
+
+每次改代码后，重新 push 就会自动重新构建：
+
+```
+git add .
+git commit -m "描述改动"
+git push
+```
+
+## 本地开发（可选）
+
+如果有 Node 环境，可以在电脑上预览界面（播放功能需在真机 APK 里才完整）：
+
+```
+npm install
+npm run dev
+```
+
+浏览器打开提示的地址即可。
+
+## 目录说明
+
+- `src/api.js`：统一数据层（列表/搜索/取源/解密）
+- `src/native/`：打包后的签名取源模块与视频解密模块
+- `src/shims/`：Node API 的浏览器兼容层（crypto/zlib/axios/timers）
+- `src/pages/`：浏览、搜索、播放三个页面
+- `scripts/build-native.mjs`：把桌面版签名模块打包成浏览器 bundle
+- `android/`：Capacitor 生成的 Android 工程
+- `.github/workflows/build-apk.yml`：云端构建配置
