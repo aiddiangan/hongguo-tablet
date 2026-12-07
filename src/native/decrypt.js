@@ -114,7 +114,8 @@ function decryptSample(key, nonce, cipher) {
   const nblocks = Math.ceil(cipher.length / 16);
   const full = Buffer.alloc(nblocks * 16);
   for (let k = 0; k < nblocks; k++) {
-    nonce.copy(full, k * 16, 0, 8);
+    // 用 set 而非 copy：浏览器里 nonce 可能是纯 Uint8Array（没有 .copy）
+    full.set(nonce.subarray(0, 8), k * 16);
     full.writeBigUInt64BE(BigInt(k), k * 16 + 8);
   }
   const ks = aes128EcbEncrypt(key, full);
@@ -376,7 +377,7 @@ function decryptMp4Buffer(data, key) {
         const nonce = ti.ivs[i].subarray(0, 8);
         const cipher = data.subarray(off, off + sz);
         const plain = decryptSample(key, nonce, cipher);
-        plain.copy(data, off);
+        data.set(plain, off);
       }
     }
   }

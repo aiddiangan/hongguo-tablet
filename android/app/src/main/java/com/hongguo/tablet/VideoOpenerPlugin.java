@@ -45,7 +45,12 @@ public class VideoOpenerPlugin extends Plugin {
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
             currentOut.write(bytes);
             currentOut.flush();
-            call.resolve();
+            long sum = 0;
+            for (byte x : bytes) sum += (x & 0xff);
+            com.getcapacitor.JSObject r = new com.getcapacitor.JSObject();
+            r.put("len", bytes.length);
+            r.put("sum", sum);
+            call.resolve(r);
         } catch (Exception e) {
             call.reject("append failed: " + e.getMessage());
         }

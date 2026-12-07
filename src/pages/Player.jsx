@@ -53,7 +53,8 @@ export default function Player({ session, onBack }) {
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
-          setOpenNote('正在内置播放器中播放这一集');
+          const bad = res?.badChunk != null && res.badChunk >= 0 ? ` · 第${res.badChunk}块损坏` : '';
+          setOpenNote('正在内置播放器中播放这一集' + bad);
         }
         setSystemOpened(true);
         return;

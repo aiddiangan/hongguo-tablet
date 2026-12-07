@@ -14,13 +14,17 @@ const VideoOpener = registerPlugin('VideoOpener', {
 export async function openInSystemPlayer(bytes, name) {
   // 文件名用纯 ASCII：部分安卓系统/ExoPlayer 解析中文路径会抛 NPE
   await VideoOpener.prepare({ name: 'video.mp4' });
-  const CHUNK = 180 * 1024; // 每块 180KB 原始字节 → ~240KB base64
-  for (let i = 0; i < bytes.length; i += CHUNK) {
+  const CHUNK = 32 * 1024; // 每块 32KB，避免 Capacitor 桥接大字符串被截断
+  let badChunk = -1;
+  let idx = 0;
+  for (let i = 0; i < bytes.length; i += CHUNK, idx++) {
     const slice = bytes.subarray(i, i + CHUNK);
     let bin = '';
-    for (let j = 0; j < slice.length; j++) bin += String.fromCharCode(slice[j]);
-    await VideoOpener.append({ data: btoa(bin) });
+    let sum = 0;
+    for (let j = 0; j < slice.length; j++) { bin += String.fromCharCode(slice[j]); sum += slice[j]; }
+    const r = await VideoOpener.append({ data: btoa(bin) });
+    if (r && (Number(r.len) !== slice.length || Number(r.sum) !== sum)) badChunk = badChunk < 0 ? idx : badChunk;
   }
   const res = await VideoOpener.finish();
-  return res;
+  return { ...(res || {}), badChunk };
 }
