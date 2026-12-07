@@ -53,7 +53,7 @@ export default function Player({ session, onBack }) {
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
-          setOpenNote('已调用系统播放器 · ' + (res?.uri || '无返回信息'));
+          setOpenNote('正在内置播放器中播放这一集');
         }
         setSystemOpened(true);
         return;
@@ -103,7 +103,7 @@ export default function Player({ session, onBack }) {
         {systemOpened && (
           <div className="video-overlay system-open-note">
             <div>{openNote}</div>
-            <div className="overlay-sub">HEVC 视频由系统播放器解码，画质更好</div>
+            <div className="overlay-sub">播放完按返回键回到这里</div>
           </div>
         )}
 

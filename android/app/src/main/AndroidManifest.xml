@@ -24,6 +24,12 @@
 
         </activity>
 
+        <activity
+            android:name=".PlayerActivity"
+            android:theme="@style/AppTheme.VideoPlayer"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="com.hongguo.tablet.fileprovider"
