@@ -7,6 +7,7 @@ import android.util.Base64;
 
 import androidx.core.content.FileProvider;
 
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -17,28 +18,56 @@ import java.io.FileOutputStream;
 
 @CapacitorPlugin(name = "VideoOpener")
 public class VideoOpenerPlugin extends Plugin {
+    private File currentFile = null;
+    private FileOutputStream currentOut = null;
+
     @PluginMethod
-    public void open(PluginCall call) {
-        String b64 = call.getString("data");
-        String name = call.getString("name", "video.mp4");
-        if (b64 == null || b64.isEmpty()) {
-            call.reject("no data");
-            return;
-        }
+    public void prepare(PluginCall call) {
         try {
-            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            String name = call.getString("name", "video.mp4");
             File dir = new File(getContext().getCacheDir(), "videos");
             if (!dir.exists()) dir.mkdirs();
             String safeName = new File(name).getName();
             if (!safeName.endsWith(".mp4")) safeName += ".mp4";
-            File file = new File(dir, safeName);
-            try (FileOutputStream out = new FileOutputStream(file)) {
-                out.write(bytes);
-            }
-            openFile(getContext(), file);
+            if (currentOut != null) { try { currentOut.close(); } catch (Exception ignore) {} }
+            currentFile = new File(dir, safeName);
+            currentOut = new FileOutputStream(currentFile);
             call.resolve();
         } catch (Exception e) {
-            call.reject("open failed: " + e.getMessage());
+            call.reject("prepare failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void append(PluginCall call) {
+        String b64 = call.getString("data");
+        if (b64 == null || currentOut == null) {
+            call.reject("no data or not prepared");
+            return;
+        }
+        try {
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            currentOut.write(bytes);
+            currentOut.flush();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("append failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void finish(PluginCall call) {
+        try {
+            if (currentOut != null) { currentOut.close(); currentOut = null; }
+            if (currentFile == null) { call.reject("not prepared"); return; }
+            long actual = currentFile.length();
+            JSObject ret = new JSObject();
+            ret.put("size", actual);
+            ret.put("path", currentFile.getAbsolutePath());
+            openFile(getContext(), currentFile);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("finish failed: " + e.getMessage());
         }
     }
 

@@ -11,6 +11,7 @@ export default function Player({ session, onBack }) {
   const [progress, setProgress] = useState(0);
   const [codec, setCodec] = useState('');
   const [systemOpened, setSystemOpened] = useState(false);
+  const [openNote, setOpenNote] = useState('已调用系统播放器播放这一集');
   const cacheRef = useRef(new Map()); // vid_index -> Blob URL
 
   const episodes = session?.episodes || [];
@@ -47,8 +48,13 @@ export default function Player({ session, onBack }) {
       const isHevc = /hevc|h265|hvc1|hev1|bytevc/i.test(String(playInfo.codec || ''));
       if (isHevc) {
         // WebView 的 <video> 大多不支持 HEVC 硬解；交给系统播放器（原生能力强）
-        await openInSystemPlayer(bytes, `第${idx}集.mp4`);
+        const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`);
         setStatus('');
+        if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
+          setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
+        } else {
+          setOpenNote('已调用系统播放器播放这一集');
+        }
         setSystemOpened(true);
         return;
       }
@@ -96,7 +102,7 @@ export default function Player({ session, onBack }) {
 
         {systemOpened && (
           <div className="video-overlay system-open-note">
-            <div>已调用系统播放器播放这一集</div>
+            <div>{openNote}</div>
             <div className="overlay-sub">HEVC 视频由系统播放器解码，画质更好</div>
           </div>
         )}
