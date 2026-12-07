@@ -29,7 +29,7 @@ public class VideoOpenerPlugin extends Plugin {
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
             File dir = new File(getContext().getCacheDir(), "videos");
             if (!dir.exists()) dir.mkdirs();
-            File safeName = new File(name).getName();
+            String safeName = new File(name).getName();
             if (!safeName.endsWith(".mp4")) safeName += ".mp4";
             File file = new File(dir, safeName);
             try (FileOutputStream out = new FileOutputStream(file)) {
