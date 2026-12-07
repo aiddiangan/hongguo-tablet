@@ -11,9 +11,17 @@ const VideoOpener = registerPlugin('VideoOpener', {
 });
 
 /** bytes: Uint8Array（已解密的 MP4）；name: 文件名。返回 { size } 供校验 */
-export async function openInSystemPlayer(bytes, name) {
+export async function openInSystemPlayer(bytes, name, diag) {
+  // 拼全链路诊断文本，交给原生播放页显示（一张截图看全部环节）
+  const dlMatch = diag && diag.cl !== '?' ? (Number(diag.cl) === Number(diag.got) ? 'OK' : '截断!') : '未知';
+  const dText = [
+    '下载 CL=' + (diag?.cl ?? '?') + ' got=' + (diag?.got ?? '?') + ' [' + dlMatch + ']',
+    '解密 ' + (diag?.pre ?? '?') + '->' + (diag?.post ?? '?') + ' bytes=' + bytes.length,
+    'BOX ' + (diag?.boxes ?? '?'),
+  ].join('\n');
+
   // 文件名用纯 ASCII：部分安卓系统/ExoPlayer 解析中文路径会抛 NPE
-  await VideoOpener.prepare({ name: 'video.mp4' });
+  await VideoOpener.prepare({ name: 'video.mp4', diag: dText });
   const CHUNK = 32 * 1024; // 每块 32KB，避免 Capacitor 桥接大字符串被截断
   let badChunk = -1;
   let idx = 0;
@@ -25,6 +33,6 @@ export async function openInSystemPlayer(bytes, name) {
     const r = await VideoOpener.append({ data: btoa(bin) });
     if (r && (Number(r.len) !== slice.length || Number(r.sum) !== sum)) badChunk = badChunk < 0 ? idx : badChunk;
   }
-  const res = await VideoOpener.finish();
+  const res = await VideoOpener.finish({ badChunk });
   return { ...(res || {}), badChunk };
 }

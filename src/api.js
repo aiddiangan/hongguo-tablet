@@ -130,19 +130,50 @@ export async function getPlayInfo(vid, seriesId, vidIndex) {
   };
 }
 
-/** 下载并解密一集，返回解密后的 Uint8Array */
-export async function fetchDecryptedBytes(playInfo, onProgress) {
+/** 检查 MP4 顶层 box 结构，用于诊断文件是否被截断 */
+function inspectMp4Boxes(buf) {
+  const out = [];
+  try {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let p = 0;
+    for (let i = 0; i < 8 && p + 8 <= buf.length; i++) {
+      let sz = dv.getUint32(p);
+      let hdr = 8;
+      if (sz === 1) { sz = Number(dv.getBigUint64(p + 8)); hdr = 16; }
+      else if (sz === 0) sz = buf.length - p;
+      const typ = String.fromCharCode(buf[p + 4], buf[p + 5], buf[p + 6], buf[p + 7]);
+      out.push(typ + ':' + sz);
+      if (sz < hdr) { out.push('BAD@' + p); break; }
+      p += sz;
+    }
+    out.push('END=' + p + '/' + buf.length);
+  } catch (e) { out.push('ERR:' + e.message); }
+  return out.join(' ');
+}
+
+/** 下载并解密一集，返回解密后的 Uint8Array。diag 对象会被填入全链路诊断信息 */
+export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
   const res = await axios.get(playInfo.url, {
     responseType: 'arraybuffer', timeout: 120000,
     headers: playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {},
     onDownloadProgress: onProgress,
   });
   let buf = new Uint8Array(res.data);
+  if (diag) {
+    const h = res.headers || {};
+    diag.cl = h['Content-Length'] || h['content-length'] || '?';
+    diag.got = buf.length;
+    diag.pre = buf.length;
+  }
   if (playInfo.keyBuffer) {
     const Buffer = globalThis.Buffer;
     const data = Buffer.from(buf);
     const decrypted = decryptMp4Buffer(data, playInfo.keyBuffer);
     buf = new Uint8Array(decrypted.buffer, decrypted.byteOffset, decrypted.byteLength);
+  }
+  if (diag) {
+    diag.post = buf.length;
+    diag.boxes = inspectMp4Boxes(buf);
   }
   return buf;
 }

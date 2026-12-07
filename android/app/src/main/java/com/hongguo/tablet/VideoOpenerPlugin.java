@@ -16,10 +16,12 @@ import java.io.FileOutputStream;
 public class VideoOpenerPlugin extends Plugin {
     private File currentFile = null;
     private FileOutputStream currentOut = null;
+    private String diagText = "";
 
     @PluginMethod
     public void prepare(PluginCall call) {
         try {
+            diagText = call.getString("diag", "");
             String name = call.getString("name", "video.mp4");
             File dir = new File(getContext().getCacheDir(), "videos");
             if (!dir.exists()) dir.mkdirs();
@@ -66,6 +68,8 @@ public class VideoOpenerPlugin extends Plugin {
             // 启动内置 ExoPlayer 播放 Activity（不依赖系统播放器）
             Intent intent = new Intent(getContext(), PlayerActivity.class);
             intent.putExtra("path", currentFile.getAbsolutePath());
+            intent.putExtra("diag", diagText);
+            intent.putExtra("badChunk", call.getInt("badChunk", -1));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
 

@@ -42,13 +42,14 @@ export default function Player({ session, onBack }) {
       setCodec(playInfo.codec || '');
 
       setStatus('decrypting');
+      const diag = {};
       const bytes = await fetchDecryptedBytes(playInfo, (e) => {
         if (e.total) setProgress(Math.round(e.loaded / e.total * 100));
-      });
+      }, diag);
       const isHevc = /hevc|h265|hvc1|hev1|bytevc/i.test(String(playInfo.codec || ''));
       if (isHevc) {
         // WebView 的 <video> 大多不支持 HEVC 硬解；交给系统播放器（原生能力强）
-        const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`);
+        const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`, diag);
         setStatus('');
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
