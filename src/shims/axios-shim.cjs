@@ -1,4 +1,10 @@
 // 纯 CJS axios 兼容层（esbuild 打包 CJS 调用方时 require('axios') 直接拿到函数）
+//
+// 背景：CapacitorHttp.enabled=true 时 window.fetch 被 patch，但其 native-bridge 对
+// Uint8Array body 用 TextDecoder 解码成字符串（损坏加密二进制），且 dataType='binary'
+// 在原生端不会被 base64 解码。经核对 @capacitor/android 源码，唯一能正确把字节发给
+// 服务端的路径是：CapacitorHttp.request({ data: base64字符串, dataType:'file' })，
+// 原生 setRequestBody 的 file 分支会 Base64.decode 后写原始字节。
 const { Capacitor, CapacitorHttp } = require('@capacitor/core');
 const isNative = Capacitor.isNativePlatform();
 
@@ -12,6 +18,12 @@ function bytesToBase64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
+}
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 async function request(config) {
@@ -29,25 +41,46 @@ async function request(config) {
     fetchBody = Object.entries(rawData).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   } else fetchBody = JSON.stringify(rawData);
 
-  const nativeBody = isBinary ? bytesToBase64(fetchBody) : fetchBody;
-  const dataType = isBinary ? 'binary' : undefined;
   const readTimeout = config.timeout || 30000;
   let status = 200, raw = '', respHeaders = {}, finalUrl = url;
 
-  if (globalThis.__AXIOS_DEBUG__) console.log('[ax]', method, url.slice(0, 70), 'native', isNative);
+  if (globalThis.__AXIOS_DEBUG__) console.log('[ax]', method, url.slice(0, 70), 'native', isNative, 'binary', isBinary);
 
   if (isNative && typeof CapacitorHttp.request === 'function') {
+    const nativeHeaders = Object.assign({}, headers);
+    let data = fetchBody;
+    let dataType;
+    if (isBinary) {
+      data = bytesToBase64(fetchBody);
+      dataType = 'file';
+      // 原生 setRequestBody 里 application/json 分支排在 file 之前会抢先把
+      // base64 当文本发送；gzip body 靠 Content-Encoding 解压，改成 octet-stream
+      const ctKey = Object.keys(nativeHeaders).find(k => k.toLowerCase() === 'content-type');
+      if (ctKey && /application\/json/i.test(nativeHeaders[ctKey])) {
+        nativeHeaders[ctKey] = 'application/octet-stream';
+      }
+    }
     const res = await CapacitorHttp.request({
-      method, url, headers,
-      ...(nativeBody !== undefined ? { data: nativeBody } : {}),
+      method, url, headers: nativeHeaders,
+      ...(data !== undefined ? { data } : {}),
       ...(dataType ? { dataType } : {}),
       readTimeout, connectTimeout: readTimeout,
-      responseType: 'text', shouldEncodeUrlParams: false,
+      responseType: config.responseType === 'arraybuffer' ? 'arraybuffer' : 'text',
+      shouldEncodeUrlParams: false,
     });
     status = res.status;
     respHeaders = res.headers || {};
     finalUrl = res.url || url;
-    raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? '');
+    const ct = String((respHeaders['Content-Type'] || respHeaders['content-type'] || ''));
+    let d = res.data;
+    // 原生端 arraybuffer/blob 返回 base64 字符串；json 响应可能已被解析成对象
+    if (config.responseType === 'arraybuffer') {
+      if (typeof d === 'string') d = base64ToBytes(d).buffer;
+      else if (d && d.buffer) d = d.buffer;
+    } else if (typeof d !== 'string') {
+      d = d == null ? '' : JSON.stringify(d);
+    }
+    raw = d;
   } else {
     const ctrl = new AbortController();
     if (config.signal) {
@@ -64,7 +97,8 @@ async function request(config) {
       status = res.status;
       respHeaders = Object.fromEntries(res.headers.entries());
       finalUrl = res.url || url;
-      raw = await res.text();
+      if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
+      else raw = await res.text();
     } finally { clearTimeout(timer); }
   }
 
@@ -79,9 +113,7 @@ async function request(config) {
   let data = raw;
   const rt = config.responseType || 'json';
   if (rt === 'arraybuffer') {
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) & 255;
-    data = bytes.buffer;
+    data = raw instanceof ArrayBuffer ? raw : (raw && raw.buffer ? raw.buffer : raw);
   } else if (rt === 'json' && !config.transformResponse) {
     try { data = JSON.parse(raw); } catch (_) { data = raw; }
   }

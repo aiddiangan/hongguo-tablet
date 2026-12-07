@@ -3,7 +3,7 @@
 // - 取分集/播放地址/解密：复用桌面版签名模块（已打包成浏览器 bundle）
 import axios from './shims/axios.js';
 import appSource from './native/app-source.bundle.js';
-const { fetchAppEpisodeList, fetchAppPlayUrl } = appSource;
+const { fetchAppEpisodeList, fetchAppPlayUrl, searchAppSeries } = appSource;
 import { contentKeyToBuffer, decryptMp4Buffer } from './native/decrypt.js';
 
 const SITE = 'https://hongguoduanju.com';
@@ -84,12 +84,21 @@ export async function browseList({ category = 'real-drama', genre = '', page = 1
   return { results, genres, totalPages, total: results.length };
 }
 
-/** 搜索：官网 /search/{关键词} */
+/** 搜索：优先用签名搜索接口（与官网 App 同源）；失败时回退官网 HTML 抓取 */
 export async function searchSeries(keyword) {
-  const url = `${SITE}/search/${encodeURIComponent(keyword)}`;
+  const kw = String(keyword || '').trim();
+  if (!kw) return { results: [] };
+  try {
+    const res = await searchAppSeries(kw, { deadline: Date.now() + 15000 });
+    if (res?.results?.length) {
+      return { results: res.results.map(r => ({ ...r, rating: 0, tags: [] })) };
+    }
+  } catch (e) {
+    // 签名搜索失败（如网络抖动）→ 回退官网 HTML
+  }
+  const url = `${SITE}/search/${encodeURIComponent(kw)}`;
   const html = await fetchHtml(url);
   let results = parseRecommendList(html);
-  // 搜索页 SSR 可能没有 recommendList，兜底从内嵌数据里找 series_id + series_name
   if (!results.length) {
     const re = /"series_id":"?(\d{6,})"?[^{}]{0,400}?"series_name":"((?:[^"\\]|\\.)*)"/g;
     let m; const seen = new Set();

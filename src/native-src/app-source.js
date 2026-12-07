@@ -1028,4 +1028,51 @@ async function fetchAppEpisodeList(seriesId, options = {}) {
     };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+/**
+ * 平板端搜索：复用签名搜索接口（与官网 App 同源），需先完成匿名设备注册。
+ * 返回统一结构 { results: [{ series_id, series_title, cover, intro, episode_count }] }。
+ */
+async function searchAppSeries(keyword, options = {}) {
+    const kw = String(keyword || '').trim().slice(0, 80);
+    if (!kw) return { results: [] };
+    const deadline = Number(options.deadline) || (Date.now() + 12000);
+    const identity = await playbackDevice.getPlaybackDevice(requestJson, { signal: options.signal });
+    throwIfAborted(options.signal);
+    const req = signedSearchRequest({ keyword: kw, page: options.page || 1, identity });
+    const response = await requestJson(req.url, {
+        method: 'GET',
+        headers: req.headers,
+        maxContentLength: 8 * 1024 * 1024,
+        preserveLargeIntegerFields: ['series_id', 'vid', 'id'],
+    }, deadline, options.signal);
+    throwIfAborted(options.signal);
+    return { results: parseSearchResults(response), raw: response };
+}
+
+function parseSearchResults(response) {
+    const out = [];
+    const seen = new Set();
+    const data = response?.data ?? response ?? {};
+    // 递归找出所有带 series_id + 标题的对象
+    const walk = (node) => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) { node.forEach(walk); return; }
+        const sid = node.series_id || node.seriesId || node.id;
+        const title = node.series_name || node.seriesName || node.title || node.name || node.book_name;
+        if (sid && title && /^\d{6,}$/.test(String(sid)) && !seen.has(String(sid))) {
+            seen.add(String(sid));
+            out.push({
+                series_id: String(sid),
+                series_title: String(title),
+                cover: node.series_cover || node.cover || node.cover_url || '',
+                intro: node.series_intro || node.intro || node.description || '',
+                episode_count: parseSearchInteger(node.episode_cnt || node.episode_count || node.total_episodes) || 0,
+            });
+        }
+        for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
+    };
+    walk(data);
+    return out;
+}
+
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

@@ -3722,6 +3722,12 @@ var require_axios_shim = __commonJS({
       for (let i2 = 0; i2 < bytes.length; i2++) bin += String.fromCharCode(bytes[i2]);
       return btoa(bin);
     }
+    function base64ToBytes(b64) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i2 = 0; i2 < bin.length; i2++) bytes[i2] = bin.charCodeAt(i2);
+      return bytes;
+    }
     async function request(config) {
       const method = (config.method || "get").toUpperCase();
       const url = buildUrl(config.url || "", config.params);
@@ -3735,27 +3741,44 @@ var require_axios_shim = __commonJS({
       else if (/application\/x-www-form-urlencoded/i.test(headers["Content-Type"] || headers["content-type"] || "")) {
         fetchBody = Object.entries(rawData).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
       } else fetchBody = JSON.stringify(rawData);
-      const nativeBody = isBinary ? bytesToBase64(fetchBody) : fetchBody;
-      const dataType = isBinary ? "binary" : void 0;
       const readTimeout = config.timeout || 3e4;
       let status = 200, raw = "", respHeaders = {}, finalUrl = url;
-      if (globalThis.__AXIOS_DEBUG__) console.log("[ax]", method, url.slice(0, 70), "native", isNative);
+      if (globalThis.__AXIOS_DEBUG__) console.log("[ax]", method, url.slice(0, 70), "native", isNative, "binary", isBinary);
       if (isNative && typeof CapacitorHttp.request === "function") {
+        const nativeHeaders = Object.assign({}, headers);
+        let data2 = fetchBody;
+        let dataType;
+        if (isBinary) {
+          data2 = bytesToBase64(fetchBody);
+          dataType = "file";
+          const ctKey = Object.keys(nativeHeaders).find((k) => k.toLowerCase() === "content-type");
+          if (ctKey && /application\/json/i.test(nativeHeaders[ctKey])) {
+            nativeHeaders[ctKey] = "application/octet-stream";
+          }
+        }
         const res = await CapacitorHttp.request({
           method,
           url,
-          headers,
-          ...nativeBody !== void 0 ? { data: nativeBody } : {},
+          headers: nativeHeaders,
+          ...data2 !== void 0 ? { data: data2 } : {},
           ...dataType ? { dataType } : {},
           readTimeout,
           connectTimeout: readTimeout,
-          responseType: "text",
+          responseType: config.responseType === "arraybuffer" ? "arraybuffer" : "text",
           shouldEncodeUrlParams: false
         });
         status = res.status;
         respHeaders = res.headers || {};
         finalUrl = res.url || url;
-        raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "");
+        const ct = String(respHeaders["Content-Type"] || respHeaders["content-type"] || "");
+        let d = res.data;
+        if (config.responseType === "arraybuffer") {
+          if (typeof d === "string") d = base64ToBytes(d).buffer;
+          else if (d && d.buffer) d = d.buffer;
+        } else if (typeof d !== "string") {
+          d = d == null ? "" : JSON.stringify(d);
+        }
+        raw = d;
       } else {
         const ctrl = new AbortController();
         if (config.signal) {
@@ -3774,7 +3797,8 @@ var require_axios_shim = __commonJS({
           status = res.status;
           respHeaders = Object.fromEntries(res.headers.entries());
           finalUrl = res.url || url;
-          raw = await res.text();
+          if (config.responseType === "arraybuffer") raw = await res.arrayBuffer();
+          else raw = await res.text();
         } finally {
           clearTimeout(timer);
         }
@@ -3789,9 +3813,7 @@ var require_axios_shim = __commonJS({
       let data = raw;
       const rt = config.responseType || "json";
       if (rt === "arraybuffer") {
-        const bytes = new Uint8Array(raw.length);
-        for (let i2 = 0; i2 < raw.length; i2++) bytes[i2] = raw.charCodeAt(i2) & 255;
-        data = bytes.buffer;
+        data = raw instanceof ArrayBuffer ? raw : raw && raw.buffer ? raw.buffer : raw;
       } else if (rt === "json" && !config.transformResponse) {
         try {
           data = JSON.parse(raw);
@@ -5419,7 +5441,50 @@ var require_app_source = __commonJS({
         source: "app"
       };
     }
-    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+    async function searchAppSeries(keyword, options = {}) {
+      const kw = String(keyword || "").trim().slice(0, 80);
+      if (!kw) return { results: [] };
+      const deadline = Number(options.deadline) || Date.now() + 12e3;
+      const identity = await playbackDevice.getPlaybackDevice(requestJson, { signal: options.signal });
+      throwIfAborted(options.signal);
+      const req = signedSearchRequest({ keyword: kw, page: options.page || 1, identity });
+      const response = await requestJson(req.url, {
+        method: "GET",
+        headers: req.headers,
+        maxContentLength: 8 * 1024 * 1024,
+        preserveLargeIntegerFields: ["series_id", "vid", "id"]
+      }, deadline, options.signal);
+      throwIfAborted(options.signal);
+      return { results: parseSearchResults(response), raw: response };
+    }
+    function parseSearchResults(response) {
+      const out = [];
+      const seen = /* @__PURE__ */ new Set();
+      const data = response?.data ?? response ?? {};
+      const walk = (node) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          node.forEach(walk);
+          return;
+        }
+        const sid = node.series_id || node.seriesId || node.id;
+        const title = node.series_name || node.seriesName || node.title || node.name || node.book_name;
+        if (sid && title && /^\d{6,}$/.test(String(sid)) && !seen.has(String(sid))) {
+          seen.add(String(sid));
+          out.push({
+            series_id: String(sid),
+            series_title: String(title),
+            cover: node.series_cover || node.cover || node.cover_url || "",
+            intro: node.series_intro || node.intro || node.description || "",
+            episode_count: parseSearchInteger(node.episode_cnt || node.episode_count || node.total_episodes) || 0
+          });
+        }
+        for (const value of Object.values(node)) if (value && typeof value === "object") walk(value);
+      };
+      walk(data);
+      return out;
+    }
+    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
   }
 });
 export default require_app_source();
