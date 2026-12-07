@@ -16,8 +16,8 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="brand" onClick={() => setTab('browse')}>
-          <span className="brand-mark">红</span>
-          <span>红果短剧</span>
+          <span className="brand-mark">绿</span>
+          <span>绿果叶子</span>
         </div>
         <nav className="app-nav">
           <button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>浏览</button>

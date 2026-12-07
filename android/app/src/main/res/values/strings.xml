@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">红果短剧</string>
-    <string name="title_activity_main">红果短剧</string>
+    <string name="app_name">绿果叶子</string>
+    <string name="title_activity_main">绿果叶子</string>
     <string name="package_name">com.hongguo.tablet</string>
     <string name="custom_url_scheme">com.hongguo.tablet</string>
 </resources>
