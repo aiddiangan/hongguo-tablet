@@ -2,8 +2,11 @@ package com.hongguo.tablet;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.util.Base64;
+
+import java.util.List;
 
 import androidx.core.content.FileProvider;
 
@@ -64,30 +67,38 @@ public class VideoOpenerPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("size", actual);
             ret.put("path", currentFile.getAbsolutePath());
-            openFile(getContext(), currentFile);
+            String uri = openFile(getContext(), currentFile);
+            ret.put("uri", uri != null ? uri : "null");
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("finish failed: " + e.getMessage());
         }
     }
 
-    private void openFile(Context ctx, File file) {
+    private String openFile(Context ctx, File file) {
         Uri uri;
         try {
-            uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", file);
+            uri = FileProvider.getUriForFile(ctx, "com.hongguo.tablet.fileprovider", file);
         } catch (Exception e) {
-            uri = Uri.fromFile(file);
+            return "getUriForFile failed: " + e.getMessage();
         }
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(uri, "video/mp4");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            ctx.startActivity(intent);
-        } catch (Exception ignore) {
-            Intent chooser = Intent.createChooser(intent, "选择播放器");
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(chooser);
+        // 给所有能处理该 Intent 的 Activity 显式授予读取权限（MIUI 等定制系统必需）
+        List<ResolveInfo> resInfoList = ctx.getPackageManager().queryIntentActivities(intent, 0);
+        for (ResolveInfo resolveInfo : resInfoList) {
+            String pkg = resolveInfo.activityInfo.packageName;
+            ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
+        Intent chooser = Intent.createChooser(intent, "选择播放器");
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            ctx.startActivity(chooser);
+        } catch (Exception e) {
+            return "startActivity failed: " + e.getMessage() + " handlers=" + resInfoList.size();
+        }
+        return uri.toString() + " handlers=" + resInfoList.size();
     }
 }

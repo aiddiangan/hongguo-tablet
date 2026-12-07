@@ -53,7 +53,7 @@ export default function Player({ session, onBack }) {
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
-          setOpenNote('已调用系统播放器播放这一集');
+          setOpenNote('已调用系统播放器 · ' + (res?.uri || '无返回信息'));
         }
         setSystemOpened(true);
         return;
