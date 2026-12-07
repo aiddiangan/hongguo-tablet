@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { getPlayInfo, fetchDecryptedEpisode } from '../api.js';
+import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
+import { openInSystemPlayer } from '../video-opener.js';
 
 export default function Player({ session, onBack }) {
   const videoRef = useRef(null);
@@ -9,6 +10,7 @@ export default function Player({ session, onBack }) {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
   const [codec, setCodec] = useState('');
+  const [systemOpened, setSystemOpened] = useState(false);
   const cacheRef = useRef(new Map()); // vid_index -> Blob URL
 
   const episodes = session?.episodes || [];
@@ -21,7 +23,7 @@ export default function Player({ session, onBack }) {
     const ep = episodes.find(e => Number(e.vid_index) === Number(idx));
     if (!ep) return;
     setCurrent(idx);
-    setError(''); setProgress(0);
+    setError(''); setProgress(0); setSystemOpened(false);
 
     // 命中缓存
     if (cacheRef.current.has(idx)) {
@@ -39,9 +41,18 @@ export default function Player({ session, onBack }) {
       setCodec(playInfo.codec || '');
 
       setStatus('decrypting');
-      const blob = await fetchDecryptedEpisode(playInfo, (e) => {
+      const bytes = await fetchDecryptedBytes(playInfo, (e) => {
         if (e.total) setProgress(Math.round(e.loaded / e.total * 100));
       });
+      const isHevc = /hevc|h265|hvc1|hev1|bytevc/i.test(String(playInfo.codec || ''));
+      if (isHevc) {
+        // WebView 的 <video> 大多不支持 HEVC 硬解；交给系统播放器（原生能力强）
+        await openInSystemPlayer(bytes, `第${idx}集.mp4`);
+        setStatus('');
+        setSystemOpened(true);
+        return;
+      }
+      const blob = new Blob([bytes], { type: 'video/mp4' });
       const url = URL.createObjectURL(blob);
       cacheRef.current.set(idx, url);
       if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
@@ -81,11 +92,14 @@ export default function Player({ session, onBack }) {
       </div>
 
       <div className="video-wrap">
-        <video ref={videoRef} controls playsInline autoPlay className="video" onError={() => {
-          if (codec.toLowerCase().includes('hevc') || codec.toLowerCase().includes('h265')) {
-            setError('当前设备不支持 HEVC 硬解，这一集可能无法播放。可换用支持 HEVC 的平板，或后续版本改用兼容格式。');
-          }
-        }} />
+        <video ref={videoRef} controls playsInline autoPlay className="video" />
+
+        {systemOpened && (
+          <div className="video-overlay system-open-note">
+            <div>已调用系统播放器播放这一集</div>
+            <div className="overlay-sub">HEVC 视频由系统播放器解码，画质更好</div>
+          </div>
+        )}
 
         {status && (
           <div className="video-overlay">

@@ -130,8 +130,8 @@ export async function getPlayInfo(vid, seriesId, vidIndex) {
   };
 }
 
-/** 下载并解密一集，返回 Blob（可播放） */
-export async function fetchDecryptedEpisode(playInfo, onProgress) {
+/** 下载并解密一集，返回解密后的 Uint8Array */
+export async function fetchDecryptedBytes(playInfo, onProgress) {
   const res = await axios.get(playInfo.url, {
     responseType: 'arraybuffer', timeout: 120000,
     headers: playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {},
@@ -144,5 +144,11 @@ export async function fetchDecryptedEpisode(playInfo, onProgress) {
     const decrypted = decryptMp4Buffer(data, playInfo.keyBuffer);
     buf = new Uint8Array(decrypted.buffer, decrypted.byteOffset, decrypted.byteLength);
   }
+  return buf;
+}
+
+/** 下载并解密一集，返回 Blob（可播放） */
+export async function fetchDecryptedEpisode(playInfo, onProgress) {
+  const buf = await fetchDecryptedBytes(playInfo, onProgress);
   return new Blob([buf], { type: 'video/mp4' });
 }
