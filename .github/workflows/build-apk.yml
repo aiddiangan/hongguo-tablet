@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Patch CapacitorHttp (preserve bigint precision)
+        run: node scripts/patch-capacitor-http.mjs
+
       - name: Build native bundle + web assets
         run: npm run build
 

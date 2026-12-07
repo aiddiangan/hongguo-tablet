@@ -5474,7 +5474,7 @@ var require_app_source = __commonJS({
           out.push({
             series_id: String(sid),
             series_title: String(title),
-            cover: node.series_cover || node.cover || node.cover_url || "",
+            cover: normalizeCoverUrl(node.series_cover || node.cover || node.cover_url || ""),
             intro: node.series_intro || node.intro || node.description || "",
             episode_count: parseSearchInteger(node.episode_cnt || node.episode_count || node.total_episodes) || 0
           });
