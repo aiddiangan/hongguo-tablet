@@ -12,7 +12,8 @@ const VideoOpener = registerPlugin('VideoOpener', {
 
 /** bytes: Uint8Array（已解密的 MP4）；name: 文件名。返回 { size } 供校验 */
 export async function openInSystemPlayer(bytes, name) {
-  await VideoOpener.prepare({ name: name || 'video.mp4' });
+  // 文件名用纯 ASCII：部分安卓系统/ExoPlayer 解析中文路径会抛 NPE
+  await VideoOpener.prepare({ name: 'video.mp4' });
   const CHUNK = 180 * 1024; // 每块 180KB 原始字节 → ~240KB base64
   for (let i = 0; i < bytes.length; i += CHUNK) {
     const slice = bytes.subarray(i, i + CHUNK);

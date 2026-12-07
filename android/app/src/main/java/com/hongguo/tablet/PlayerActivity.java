@@ -11,6 +11,8 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.PlayerView;
 
 import java.io.File;
@@ -63,11 +65,21 @@ public class PlayerActivity extends AppCompatActivity {
         }
         diag.setText(info.toString());
 
-        player = new ExoPlayer.Builder(this).build();
-        playerView.setPlayer(player);
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)));
-        player.prepare();
-        player.setPlayWhenReady(true);
+        try {
+            player = new ExoPlayer.Builder(this).build();
+            playerView.setPlayer(player);
+            String abs = file.getAbsolutePath();
+            info.append("路径: ").append(abs).append("\n");
+            diag.setText(info.toString());
+            // 用显式 DefaultDataSource + ProgressiveMediaSource 读本地文件（最可靠）
+            DefaultDataSource.Factory dsFactory = new DefaultDataSource.Factory(this);
+            ProgressiveMediaSource.Factory msFactory = new ProgressiveMediaSource.Factory(dsFactory);
+            player.setMediaSource(msFactory.createMediaSource(MediaItem.fromUri("file://" + abs)));
+            player.prepare();
+            player.setPlayWhenReady(true);
+        } catch (Throwable t) {
+            diag.setText(info.toString() + "构建播放器异常:\n" + t);
+        }
 
         player.addListener(new Player.Listener() {
             @Override
@@ -84,6 +96,10 @@ public class PlayerActivity extends AppCompatActivity {
                 String msg = "错误码=" + error.errorCode + "\n" +
                         "类型=" + error.getErrorCodeName() + "\n" +
                         "原因=" + (error.getCause() != null ? error.getCause().getMessage() : error.getMessage());
+                Throwable cause = error.getCause();
+                if (cause != null && cause.getStackTrace().length > 0) {
+                    msg += "\n位置=" + cause.getStackTrace()[0].toString();
+                }
                 diag.setText(info.toString() + "播放失败:\n" + msg);
             }
         });
