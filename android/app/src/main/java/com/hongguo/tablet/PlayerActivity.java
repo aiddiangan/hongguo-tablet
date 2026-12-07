@@ -1,25 +1,20 @@
 package com.hongguo.tablet;
 
 import android.graphics.Color;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.VideoView;
 
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.exoplayer.source.ProgressiveMediaSource;
-import androidx.media3.ui.PlayerView;
 
 import java.io.File;
 import java.io.FileInputStream;
 
 public class PlayerActivity extends AppCompatActivity {
-    private ExoPlayer player;
+    private VideoView videoView;
     private TextView diag;
 
     @Override
@@ -37,8 +32,8 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(diag, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        PlayerView playerView = new PlayerView(this);
-        root.addView(playerView, new LinearLayout.LayoutParams(
+        videoView = new VideoView(this);
+        root.addView(videoView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
 
@@ -63,57 +58,33 @@ public class PlayerActivity extends AppCompatActivity {
         } catch (Exception e) {
             info.append("读头失败: ").append(e.getMessage()).append("\n");
         }
-        diag.setText(info.toString());
+        diag.setText(info.toString() + "使用系统 MediaPlayer 播放中…");
 
-        try {
-            player = new ExoPlayer.Builder(this).build();
-            playerView.setPlayer(player);
-            String abs = file.getAbsolutePath();
-            info.append("路径: ").append(abs).append("\n");
-            diag.setText(info.toString());
-            // 用显式 DefaultDataSource + ProgressiveMediaSource 读本地文件（最可靠）
-            DefaultDataSource.Factory dsFactory = new DefaultDataSource.Factory(this);
-            ProgressiveMediaSource.Factory msFactory = new ProgressiveMediaSource.Factory(dsFactory);
-            player.setMediaSource(msFactory.createMediaSource(MediaItem.fromUri("file://" + abs)));
-            player.prepare();
-            player.setPlayWhenReady(true);
-        } catch (Throwable t) {
-            diag.setText(info.toString() + "构建播放器异常:\n" + t);
-        }
-
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_ENDED) finish();
-                if (state == Player.STATE_READY) {
-                    long d = player.getDuration();
-                    diag.setText(info.toString() + "READY 时长=" + d + "ms\n");
-                }
-            }
-
-            @Override
-            public void onPlayerError(PlaybackException error) {
-                String msg = "错误码=" + error.errorCode + "\n" +
-                        "类型=" + error.getErrorCodeName() + "\n" +
-                        "原因=" + (error.getCause() != null ? error.getCause().getMessage() : error.getMessage());
-                Throwable cause = error.getCause();
-                if (cause != null && cause.getStackTrace().length > 0) {
-                    msg += "\n位置=" + cause.getStackTrace()[0].toString();
-                }
-                diag.setText(info.toString() + "播放失败:\n" + msg);
-            }
+        // 用系统 MediaPlayer（VideoView），直接读应用私有文件，无 URI 权限问题
+        videoView.setVideoURI(Uri.fromFile(file));
+        videoView.setOnPreparedListener(mp -> {
+            mp.setLooping(false);
+            diag.setText(info.toString() + "就绪 时长=" + mp.getDuration() + "ms");
         });
+        videoView.setOnErrorListener((mp, what, extra) -> {
+            String whatName = what == MediaPlayer.MEDIA_ERROR_UNKNOWN ? "UNKNOWN" :
+                    what == MediaPlayer.MEDIA_ERROR_SERVER_DIED ? "SERVER_DIED" : String.valueOf(what);
+            diag.setText(info.toString() + "播放失败:\nwhat=" + whatName + "(" + what + ") extra=" + extra);
+            return true;
+        });
+        videoView.setOnCompletionListener(mp -> finish());
+        videoView.start();
     }
 
     @Override
-    protected void onStop() {
-        super.onStop();
-        if (player != null) { player.release(); player = null; }
+    protected void onPause() {
+        super.onPause();
+        if (videoView != null && videoView.isPlaying()) videoView.pause();
     }
 
     @Override
     protected void onDestroy() {
-        if (player != null) { player.release(); player = null; }
+        if (videoView != null) videoView.stopPlayback();
         super.onDestroy();
     }
 }
