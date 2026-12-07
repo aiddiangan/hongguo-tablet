@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const SRC_PROJECT = path.resolve(ROOT, '../hongguo-downloader-main/src/native');
+const SRC_PROJECT = path.join(ROOT, 'src/native-src');
 const SDK_STUB = path.join(ROOT, 'src/shims/sdk-stub.js');
 
 const stubSdkPlugin = {

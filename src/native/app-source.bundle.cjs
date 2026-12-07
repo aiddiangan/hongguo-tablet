@@ -2144,9 +2144,9 @@ var init_timers = __esm({
   }
 });
 
-// ../hongguo-downloader-main/src/native/request-signal.js
+// src/native-src/request-signal.js
 var require_request_signal = __commonJS({
-  "../hongguo-downloader-main/src/native/request-signal.js"(exports2, module2) {
+  "src/native-src/request-signal.js"(exports2, module2) {
     function abortError2(signal) {
       const timeout = signal?.reason?.name === "TimeoutError";
       return Object.assign(new Error(timeout ? "App \u7247\u6E90\u8BF7\u6C42\u8D85\u65F6" : "\u5DF2\u53D6\u6D88 App \u7247\u6E90\u8BF7\u6C42"), {
@@ -2217,9 +2217,9 @@ var require_request_signal = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/playback-device.js
+// src/native-src/playback-device.js
 var require_playback_device = __commonJS({
-  "../hongguo-downloader-main/src/native/playback-device.js"(exports2, module2) {
+  "src/native-src/playback-device.js"(exports2, module2) {
     var crypto2 = (init_crypto(), __toCommonJS(crypto_exports));
     var { gzipSync: gzipSync4 } = (init_zlib(), __toCommonJS(zlib_exports));
     var { abortError: abortError2, throwIfAborted: throwIfAborted2, boundedSignal: boundedSignal2, networkFailure: networkFailure2, withAbort, createAbortController } = require_request_signal();
@@ -2425,9 +2425,9 @@ var init_sdk_stub = __esm({
   }
 });
 
-// ../hongguo-downloader-main/src/native/source-policy.js
+// src/native-src/source-policy.js
 var require_source_policy = __commonJS({
-  "../hongguo-downloader-main/src/native/source-policy.js"(exports2, module2) {
+  "src/native-src/source-policy.js"(exports2, module2) {
     "use strict";
     var ROUTE_IDS = /* @__PURE__ */ new Set([
       "preload_current",
@@ -2537,9 +2537,9 @@ var require_source_policy = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/sm3.js
+// src/native-src/sm3.js
 var require_sm3 = __commonJS({
-  "../hongguo-downloader-main/src/native/sm3.js"(exports2, module2) {
+  "src/native-src/sm3.js"(exports2, module2) {
     module2.exports = function sm32(input) {
       const source = Buffer.isBuffer(input) ? input : Buffer.from(input);
       const data = Buffer.alloc(Math.ceil((source.length + 9) / 64) * 64);
@@ -2583,9 +2583,9 @@ var require_sm3 = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/playback-signature.js
+// src/native-src/playback-signature.js
 var require_playback_signature = __commonJS({
-  "../hongguo-downloader-main/src/native/playback-signature.js"(exports2, module2) {
+  "src/native-src/playback-signature.js"(exports2, module2) {
     var crypto2 = (init_crypto(), __toCommonJS(crypto_exports));
     var sm32 = require_sm3();
     var LICENSE_ID = 1611921764n;
@@ -2756,9 +2756,9 @@ var require_playback_signature = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/playback-v5.js
+// src/native-src/playback-v5.js
 var require_playback_v5 = __commonJS({
-  "../hongguo-downloader-main/src/native/playback-v5.js"(exports2, module2) {
+  "src/native-src/playback-v5.js"(exports2, module2) {
     "use strict";
     var crypto2 = (init_crypto(), __toCommonJS(crypto_exports));
     var { gunzipSync: gunzipSync3 } = (init_zlib(), __toCommonJS(zlib_exports));
@@ -3116,9 +3116,9 @@ var require_playback_v5 = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/download-quality.js
+// src/native-src/download-quality.js
 var require_download_quality = __commonJS({
-  "../hongguo-downloader-main/src/native/download-quality.js"(exports2, module2) {
+  "src/native-src/download-quality.js"(exports2, module2) {
     var DOWNLOAD_QUALITIES = ["auto", "1080p", "720p"];
     function normalizeDownloadQuality2(value = "auto") {
       if (!DOWNLOAD_QUALITIES.includes(value)) throw new Error("\u4E0B\u8F7D\u6E05\u6670\u5EA6\u65E0\u6548\uFF0C\u8BF7\u9009\u62E9\u81EA\u52A8\u30011080p \u6216 720p");
@@ -3134,9 +3134,9 @@ var require_download_quality = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/cover-url.js
+// src/native-src/cover-url.js
 var require_cover_url = __commonJS({
-  "../hongguo-downloader-main/src/native/cover-url.js"(exports2, module2) {
+  "src/native-src/cover-url.js"(exports2, module2) {
     function normalizeCoverUrl2(value) {
       const raw = String(value || "").trim();
       const text = raw.startsWith("//") ? `https:${raw}` : raw;
@@ -3830,7 +3830,7 @@ var require_axios_shim = __commonJS({
   }
 });
 
-// ../hongguo-downloader-main/src/native/app-source.js
+// src/native-src/app-source.js
 var crypto = (init_crypto(), __toCommonJS(crypto_exports));
 var { gzipSync: gzipSync3 } = (init_zlib(), __toCommonJS(zlib_exports));
 var { setTimeout: delay } = (init_timers(), __toCommonJS(timers_exports));
