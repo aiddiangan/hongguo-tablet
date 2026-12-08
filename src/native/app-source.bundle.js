@@ -3744,7 +3744,41 @@ var require_axios_shim = __commonJS({
       const readTimeout = config.timeout || 3e4;
       let status = 200, raw = "", respHeaders = {}, finalUrl = url;
       if (globalThis.__AXIOS_DEBUG__) console.log("[ax]", method, url.slice(0, 70), "native", isNative, "binary", isBinary);
-      if (isNative && typeof CapacitorHttp.request === "function") {
+      if (config.webFetch) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), readTimeout);
+        try {
+          const rawFetch = typeof window !== "undefined" && window.CapacitorWebFetch || typeof globalThis !== "undefined" && globalThis.CapacitorWebFetch || (typeof window !== "undefined" ? window.fetch.bind(window) : fetch);
+          let res;
+          try {
+            res = await rawFetch(url, {
+              method,
+              headers,
+              ...fetchBody !== void 0 ? { body: fetchBody } : {},
+              signal: ctrl.signal,
+              redirect: "follow"
+            });
+          } catch (e) {
+            const safeHeaders = Object.assign({}, headers);
+            delete safeHeaders["User-Agent"];
+            delete safeHeaders["user-agent"];
+            res = await rawFetch(url, {
+              method,
+              headers: safeHeaders,
+              ...fetchBody !== void 0 ? { body: fetchBody } : {},
+              signal: ctrl.signal,
+              redirect: "follow"
+            });
+          }
+          status = res.status;
+          respHeaders = Object.fromEntries(res.headers.entries());
+          finalUrl = res.url || url;
+          if (config.responseType === "arraybuffer") raw = await res.arrayBuffer();
+          else raw = await res.text();
+        } finally {
+          clearTimeout(timer);
+        }
+      } else if (isNative && typeof CapacitorHttp.request === "function") {
         const nativeHeaders = Object.assign({}, headers);
         let data2 = fetchBody;
         let dataType;

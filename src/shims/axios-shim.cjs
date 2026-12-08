@@ -46,7 +46,38 @@ async function request(config) {
 
   if (globalThis.__AXIOS_DEBUG__) console.log('[ax]', method, url.slice(0, 70), 'native', isNative, 'binary', isBinary);
 
-  if (isNative && typeof CapacitorHttp.request === 'function') {
+  // webFetch: 视频等大二进制走 WebView 原生 fetch（CDN 允许 CORS），
+  // ArrayBuffer 直达 JS，绕开 CapacitorHttp base64 桥接的静默截断。
+  // 优先用 CapacitorWebFetch（patch 前保存的原始 fetch），否则用 window.fetch。
+  if (config.webFetch) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), readTimeout);
+    try {
+      const rawFetch = (typeof window !== 'undefined' && window.CapacitorWebFetch) ||
+        (typeof globalThis !== 'undefined' && globalThis.CapacitorWebFetch) ||
+        (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch);
+      let res;
+      try {
+        res = await rawFetch(url, {
+          method, headers, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
+          signal: ctrl.signal, redirect: 'follow',
+        });
+      } catch (e) {
+        // 某些 WebView 禁止设置 User-Agent 等头，去掉后重试
+        const safeHeaders = Object.assign({}, headers);
+        delete safeHeaders['User-Agent']; delete safeHeaders['user-agent'];
+        res = await rawFetch(url, {
+          method, headers: safeHeaders, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
+          signal: ctrl.signal, redirect: 'follow',
+        });
+      }
+      status = res.status;
+      respHeaders = Object.fromEntries(res.headers.entries());
+      finalUrl = res.url || url;
+      if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
+      else raw = await res.text();
+    } finally { clearTimeout(timer); }
+  } else if (isNative && typeof CapacitorHttp.request === 'function') {
     const nativeHeaders = Object.assign({}, headers);
     let data = fetchBody;
     let dataType;

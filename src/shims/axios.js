@@ -45,7 +45,37 @@ async function request(config) {
   let status = 200, raw = '', respHeaders = {}, finalUrl = url;
   if (globalThis.__AXIOS_DEBUG__) console.log('[ax] method', method, 'url', url.slice(0, 70), 'isNative', isNative, 'bodyLen', fetchBody?.byteLength ?? String(fetchBody || '').length);
 
-  if (isNative && typeof CapacitorHttp.request === 'function') {
+  if (config.webFetch) {
+    // 视频等大二进制：CDN 允许 CORS，用 WebView 原始 fetch 直接拿 ArrayBuffer，
+    // 完全绕开 CapacitorHttp 的 base64 桥接（那会把 8MB 视频静默截断/错位）。
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), readTimeout);
+    try {
+      const rawFetch = (typeof window !== 'undefined' && window.CapacitorWebFetch) ||
+        (typeof globalThis !== 'undefined' && globalThis.CapacitorWebFetch) ||
+        (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch);
+      let res;
+      try {
+        res = await rawFetch(url, {
+          method, headers, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
+          signal: ctrl.signal, redirect: 'follow',
+        });
+      } catch (e) {
+        // 某些 WebView 禁止设置 User-Agent 等头，去掉后重试
+        const safeHeaders = { ...headers };
+        delete safeHeaders['User-Agent']; delete safeHeaders['user-agent'];
+        res = await rawFetch(url, {
+          method, headers: safeHeaders, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
+          signal: ctrl.signal, redirect: 'follow',
+        });
+      }
+      status = res.status;
+      respHeaders = Object.fromEntries(res.headers.entries());
+      finalUrl = res.url || url;
+      if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
+      else raw = await res.text();
+    } finally { clearTimeout(timer); }
+  } else if (isNative && typeof CapacitorHttp.request === 'function') {
     const res = await CapacitorHttp.request({
       method, url, headers,
       ...(nativeBody !== undefined ? { data: nativeBody } : {}),
@@ -92,9 +122,13 @@ async function request(config) {
   let data = raw;
   const rt = config.responseType || 'json';
   if (rt === 'arraybuffer') {
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) & 255;
-    data = bytes.buffer;
+    if (raw instanceof ArrayBuffer) data = raw;
+    else if (ArrayBuffer.isView(raw)) data = raw.buffer;
+    else {
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i) & 255;
+      data = bytes.buffer;
+    }
   } else if (rt === 'json' && !config.transformResponse) {
     try { data = JSON.parse(raw); } catch (_) { data = raw; }
   } else if (rt === 'text') {

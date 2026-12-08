@@ -155,50 +155,23 @@ function inspectMp4Boxes(buf) {
  *  关键：视频 8-13MB 一次性走 base64 跨桥接会被截断（实测少 416KB），
  *  必须用 Range 分段下载（每段 512KB → base64 ~680KB 安全），再拼接。 */
 export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
+  // 视频 CDN 允许 CORS（ACAO:*），用 WebView 原生 fetch 直接拿 ArrayBuffer，
+  // 完全绕开 CapacitorHttp base64 桥接——那会把 8MB 视频静默截断。
   const baseHeaders = playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {};
-  const CHUNK = 256 * 1024;
-  const parts = [];
-  let total = 0, loaded = 0, lastStatus = 0, declaredCL = '?', rangeOk = false;
-
-  for (;;) {
-    const start = loaded;
-    const end = loaded + CHUNK - 1;
-    const res = await axios.get(playInfo.url, {
-      responseType: 'arraybuffer', timeout: 120000,
-      headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
-    });
-    lastStatus = res.status;
-    const h = res.headers || {};
-    declaredCL = h['Content-Length'] || h['content-length'] || declaredCL;
-    const cr = h['Content-Range'] || h['content-range'];
-    if (cr) {
-      const m = /\/(\d+)/.exec(String(cr));
-      if (m) total = Number(m[1]);
-    }
-    const part = new Uint8Array(res.data);
-    if (!part.length) break;                   // 空响应，停止避免死循环
-    parts.push(part);
-    loaded += part.length;
-    if (lastStatus === 206) rangeOk = true;
-    if (onProgress) onProgress({ loaded, total: total || loaded });
-    // 唯一结束依据：服务端声明的总长度。每段即使短于 CHUNK 也可能是被截断，
-    // 必须从 loaded 位置续传下一段补齐，绝不能因「段长<CHUNK」提前 break。
-    if (total > 0 && loaded >= total) break;
-    if (lastStatus !== 206) break;             // 服务器忽略 Range，返回了全量
-    if (parts.length > 400) break;             // 保险
-  }
-
-  // 拼接所有分段
-  let buf = new Uint8Array(loaded);
-  let o = 0;
-  for (const p of parts) { buf.set(p, o); o += p.length; }
+  const res = await axios.get(playInfo.url, {
+    responseType: 'arraybuffer', timeout: 180000,
+    headers: baseHeaders,
+    webFetch: true,
+  });
+  let buf = new Uint8Array(res.data);
+  const h = res.headers || {};
 
   if (diag) {
-    diag.cl = total || declaredCL;
-    diag.got = loaded;
-    diag.pre = loaded;
-    diag.status = lastStatus + (rangeOk ? '/206' : '');
-    diag.parts = parts.length;
+    diag.cl = h['Content-Length'] || h['content-length'] || '?';
+    diag.got = buf.length;
+    diag.pre = buf.length;
+    diag.status = 'webfetch';
+    diag.parts = 1;
   }
   if (playInfo.keyBuffer) {
     const Buffer = globalThis.Buffer;
