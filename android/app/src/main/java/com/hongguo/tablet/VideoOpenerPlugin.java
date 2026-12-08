@@ -27,6 +27,7 @@ public class VideoOpenerPlugin extends Plugin {
             String name = call.getString("name", "video.mp4");
             File dir = new File(getContext().getCacheDir(), "videos");
             if (!dir.exists()) dir.mkdirs();
+            cleanupOld(dir);   // 只保留最近 3 个，避免缓存目录无限增长
             String safeName = new File(name).getName();
             if (!safeName.endsWith(".mp4")) safeName += ".mp4";
             if (currentOut != null) { try { currentOut.close(); } catch (Exception ignore) {} }
@@ -42,8 +43,14 @@ public class VideoOpenerPlugin extends Plugin {
     @PluginMethod
     public void append(PluginCall call) {
         String b64 = call.getString("data");
-        if (b64 == null || currentOut == null) {
-            call.reject("no data or not prepared");
+        if (b64 == null) {
+            call.reject("empty chunk");
+            return;
+        }
+        if (currentOut == null) {
+            // 写入器已被关闭：说明这次请求已经被新的播放任务取代（prepare 重开或 finish 关闭）。
+            // 用固定错误码返回，JS 侧会当作「已取消」静默丢弃，而不是弹「加载失败」。
+            call.reject("superseded");
             return;
         }
         try {
@@ -57,6 +64,16 @@ public class VideoOpenerPlugin extends Plugin {
             call.resolve(r);
         } catch (Exception e) {
             call.reject("append failed: " + e.getMessage());
+        }
+    }
+
+    /** 缓存目录只保留最近 3 个片段文件（正在播放的一定是其中之一） */
+    private void cleanupOld(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null || fs.length <= 3) return;
+        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (int i = 3; i < fs.length; i++) {
+            try { fs[i].delete(); } catch (Exception ignore) {}
         }
     }
 
