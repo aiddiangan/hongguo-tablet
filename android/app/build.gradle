@@ -54,7 +54,8 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer:$media3_version"
     implementation "androidx.media3:media3-ui:$media3_version"
     // libVLC：自带 ffmpeg 软件解码，HEVC 8/10bit 都能解，不依赖设备硬解能力
-    implementation 'org.videolan.android:libvlc-all:3.7.8'
+    // 版本锁定 3.6.5：3.7.x 要求 compileSdk 36，本工程是 34
+    implementation 'org.videolan.android:libvlc-all:3.6.5'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
