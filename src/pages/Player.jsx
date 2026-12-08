@@ -48,7 +48,11 @@ export default function Player({ session, onBack }) {
       }, diag);
       const isHevc = /hevc|h265|hvc1|hev1|bytevc/i.test(String(playInfo.codec || ''));
       if (isHevc) {
-        // WebView 的 <video> 大多不支持 HEVC 硬解；交给系统播放器（原生能力强）
+        // 关键：先把这个 <video> 的源清掉。WebView 里挂过视频会在窗口里留下一个
+        // SurfaceView 图层，可能盖住原生播放页的画面区域（表现为"有声音没画面"）。
+        const v = videoRef.current;
+        if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* ignore */ } }
+        // WebView 的 <video> 大多不支持 HEVC 硬解；交给内置播放页（原生解码）
         const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`, diag);
         setStatus('');
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {

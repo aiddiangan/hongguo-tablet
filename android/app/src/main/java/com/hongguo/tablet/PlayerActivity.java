@@ -1,6 +1,7 @@
 package com.hongguo.tablet;
 
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -12,8 +13,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
-import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.TextureView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -63,6 +66,7 @@ public class PlayerActivity extends AppCompatActivity {
     private String diagBase = "";
     private String state = "";
     private String trackInfo = "";
+    private String probe = "";
 
     private ScrollView diagScroll;
     private TextView diag;
@@ -127,7 +131,8 @@ public class PlayerActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         videoHost = new FrameLayout(this);
-        videoHost.setBackgroundColor(Color.BLACK);
+        // 用可辨识的深蓝灰，而不是纯黑：如果这块颜色都看不见，说明整个容器被挡住了
+        videoHost.setBackgroundColor(Color.parseColor("#1B2430"));
         root.addView(videoHost, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -184,6 +189,7 @@ public class PlayerActivity extends AppCompatActivity {
                 + (currentMode.isEmpty() ? "" : ("\n模式: " + modeLabel(currentMode) + (firstFrame ? " · 已出画" : "")))
                 + (file == null ? "" : ("\n文件: " + file.length() + " B"))
                 + (trackInfo.isEmpty() ? "" : ("\n" + trackInfo))
+                + (probe.isEmpty() ? "" : ("\n" + probe))
                 + (diagBase.isEmpty() ? "" : ("\n" + diagBase));
         diag.setText(text);
         diag.setMaxLines(diagExpanded ? Integer.MAX_VALUE : 4);
@@ -271,6 +277,7 @@ public class PlayerActivity extends AppCompatActivity {
         handler.removeCallbacksAndMessages(null);
         currentMode = mode;
         firstFrame = false;
+        probe = "";
         releasePlayers();
         videoHost.removeAllViews();
         state = "开始播放…";
@@ -314,6 +321,68 @@ public class PlayerActivity extends AppCompatActivity {
         }, 8000);
     }
 
+    // ------------------------------------------------------------- 画面采样
+
+    /** 直接从 TextureView 抓一帧，算亮度。用来区分：
+     *  A. 解出来就是黑的（内容/HDR 问题）—— avg≈0
+     *  B. 解出来了但没显示（合成/图层问题）—— avg 明显 > 0 却看不到 */
+    private void probeFrame(final String tag) {
+        handler.postDelayed(() -> {
+            if (!tag.equals(currentMode)) return;
+            TextureView tv = findTextureView(videoHost);
+            if (tv == null) {
+                probe = "采样: 没有 TextureView（还在用 SurfaceView?）";
+                render();
+                return;
+            }
+            if (!tv.isAvailable()) {
+                probe = "采样: TextureView 未就绪";
+                render();
+                return;
+            }
+            try {
+                Bitmap bmp = tv.getBitmap(80, 45);
+                if (bmp == null) {
+                    probe = "采样: getBitmap 返回 null";
+                    render();
+                    return;
+                }
+                long sum = 0;
+                int max = 0;
+                int n = 0;
+                for (int y = 0; y < bmp.getHeight(); y += 2) {
+                    for (int x = 0; x < bmp.getWidth(); x += 2) {
+                        int c = bmp.getPixel(x, y);
+                        int v = (((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff)) / 3;
+                        sum += v;
+                        if (v > max) max = v;
+                        n++;
+                    }
+                }
+                bmp.recycle();
+                int avg = n > 0 ? (int) (sum / n) : 0;
+                probe = "采样 " + n + "px 亮度avg=" + avg + " max=" + max
+                        + (max < 8 ? " → 解出来就是黑的" : " → 有画面内容");
+                render();
+            } catch (Throwable t) {
+                probe = "采样失败: " + t.getClass().getSimpleName();
+                render();
+            }
+        }, 2500);
+    }
+
+    private TextureView findTextureView(View v) {
+        if (v instanceof TextureView) return (TextureView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                TextureView t = findTextureView(g.getChildAt(i));
+                if (t != null) return t;
+            }
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------- libVLC
 
     private void startVlc(final boolean software) {
@@ -330,7 +399,9 @@ public class PlayerActivity extends AppCompatActivity {
             VLCVideoLayout layout = new VLCVideoLayout(this);
             videoHost.addView(layout, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            vlcPlayer.attachViews(layout, null, false, false);
+            // 末尾 true：使用 TextureView 而不是 SurfaceView（SurfaceView 在部分机型上
+            // 会出现“已解码但不显示、全黑”的合成问题）
+            vlcPlayer.attachViews(layout, null, false, true);
 
             Media media = new Media(libVlc, Uri.fromFile(file));
             // 关键：软解时不启用任何硬件解码，HEVC 全部交给 ffmpeg
@@ -349,6 +420,7 @@ public class PlayerActivity extends AppCompatActivity {
             state = software ? "libVLC 软解启动中…" : "libVLC 硬解启动中…";
             render();
             watchFirstFrame(currentMode);
+            probeFrame(currentMode);
         } catch (Throwable t) {
             failWith("libVLC 初始化异常 " + t.getClass().getSimpleName());
         }
@@ -382,8 +454,8 @@ public class PlayerActivity extends AppCompatActivity {
             exoPlayer = new ExoPlayer.Builder(this)
                     .setRenderersFactory(renderersFactory)
                     .build();
-            PlayerView playerView = new PlayerView(this);
-            playerView.setUseController(true);
+            PlayerView playerView = (PlayerView) LayoutInflater.from(this)
+                    .inflate(R.layout.player_exo, videoHost, false);
             videoHost.addView(playerView, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             playerView.setPlayer(exoPlayer);
@@ -421,6 +493,7 @@ public class PlayerActivity extends AppCompatActivity {
             exoPlayer.prepare();
             exoPlayer.setPlayWhenReady(true);
             watchFirstFrame(currentMode);
+            probeFrame(currentMode);
         } catch (Throwable t) {
             failWith("Exo 初始化异常 " + t.getClass().getSimpleName());
         }
