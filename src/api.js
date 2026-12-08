@@ -152,9 +152,9 @@ function inspectMp4Boxes(buf) {
 }
 
 /** 下载并解密一集，返回解密后的 Uint8Array。diag 对象会被填入全链路诊断信息
- *  关键：视频 8-13MB 一次性走 base64 跨桥接会被截断（实测少 416KB），
- *  必须用 Range 分段下载（每段 512KB → base64 ~680KB 安全），再拼接。 */
-export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
+ *  opts.signal：外部中止信号（连续点选集时用来立刻掐掉上一个下载）
+ *  关键：视频 8-13MB 一次性走 base64 跨桥接会被截断（实测少 416KB）。 */
+export async function fetchDecryptedBytes(playInfo, onProgress, diag, opts) {
   // 视频 CDN 允许 CORS（ACAO:*），用 WebView 原生 fetch 直接拿 ArrayBuffer，
   // 完全绕开 CapacitorHttp base64 桥接——那会把 8MB 视频静默截断。
   const baseHeaders = playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {};
@@ -163,6 +163,8 @@ export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
     responseType: 'arraybuffer', timeout: 180000,
     headers: baseHeaders,
     webFetch: true,
+    signal: opts && opts.signal,
+    onDownloadProgress: (e) => { if (onProgress) onProgress(e); },
   });
   let buf = new Uint8Array(res.data);
   const h = res.headers || {};

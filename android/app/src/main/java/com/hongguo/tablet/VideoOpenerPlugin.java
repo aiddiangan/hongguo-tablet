@@ -14,11 +14,38 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 
+/**
+ * 把 JS 侧下载并解密好的 MP4 写到缓存目录，再交给内置播放页。
+ *
+ * 分三步是因为大文件不能一次性过桥：prepare（开文件）→ append×N（128KB/块）→ commit（收尾）。
+ * commit 只关文件、返回路径，不启动播放；play 单独负责启动播放页。
+ * 这样 JS 可以在后台"预写下一集"，播完直接 play 那个路径，不用再等下载。
+ */
 @CapacitorPlugin(name = "VideoOpener")
 public class VideoOpenerPlugin extends Plugin {
+
+    /** 播放页播完时通过它回调 JS（自动连播）。 */
+    private static VideoOpenerPlugin instance;
+
     private File currentFile = null;
     private OutputStream currentOut = null;
     private String diagText = "";
+
+    @Override
+    public void load() {
+        instance = this;
+    }
+
+    /** 由 PlayerActivity 在播放结束时调用：请求 JS 准备下一集 */
+    static void notifyEnded(final int finishedIndex) {
+        final VideoOpenerPlugin p = instance;
+        if (p == null || p.getActivity() == null) return;
+        p.getActivity().runOnUiThread(() -> {
+            JSObject o = new JSObject();
+            o.put("index", finishedIndex);
+            p.notifyListeners("ended", o);
+        });
+    }
 
     @PluginMethod
     public void prepare(PluginCall call) {
@@ -27,7 +54,7 @@ public class VideoOpenerPlugin extends Plugin {
             String name = call.getString("name", "video.mp4");
             File dir = new File(getContext().getCacheDir(), "videos");
             if (!dir.exists()) dir.mkdirs();
-            cleanupOld(dir);   // 只保留最近 3 个，避免缓存目录无限增长
+            cleanupOld(dir);   // 只保留最近几个，避免缓存目录无限增长
             String safeName = new File(name).getName();
             if (!safeName.endsWith(".mp4")) safeName += ".mp4";
             if (currentOut != null) { try { currentOut.close(); } catch (Exception ignore) {} }
@@ -48,7 +75,7 @@ public class VideoOpenerPlugin extends Plugin {
             return;
         }
         if (currentOut == null) {
-            // 写入器已被关闭：说明这次请求已经被新的播放任务取代（prepare 重开或 finish 关闭）。
+            // 写入器已被关闭：说明这次请求已经被新的播放任务取代（prepare 重开或 commit 关闭）。
             // 用固定错误码返回，JS 侧会当作「已取消」静默丢弃，而不是弹「加载失败」。
             call.reject("superseded");
             return;
@@ -67,37 +94,79 @@ public class VideoOpenerPlugin extends Plugin {
         }
     }
 
-    /** 缓存目录只保留最近 3 个片段文件（正在播放的一定是其中之一） */
-    private void cleanupOld(File dir) {
-        File[] fs = dir.listFiles();
-        if (fs == null || fs.length <= 3) return;
-        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-        for (int i = 3; i < fs.length; i++) {
-            try { fs[i].delete(); } catch (Exception ignore) {}
+    /** 收尾：关闭文件并返回路径，不启动播放（用于"预下载下一集"） */
+    @PluginMethod
+    public void commit(PluginCall call) {
+        try {
+            call.resolve(closeStream());
+        } catch (Exception e) {
+            call.reject("commit failed: " + e.getMessage());
         }
     }
 
+    /** 收尾 + 立即播放 */
     @PluginMethod
     public void finish(PluginCall call) {
         try {
-            if (currentOut != null) { currentOut.close(); currentOut = null; }
-            if (currentFile == null) { call.reject("not prepared"); return; }
-            long actual = currentFile.length();
-
-            // 启动内置 ExoPlayer 播放 Activity（不依赖系统播放器）
-            Intent intent = new Intent(getContext(), PlayerActivity.class);
-            intent.putExtra("path", currentFile.getAbsolutePath());
-            intent.putExtra("diag", diagText);
-            intent.putExtra("badChunk", call.getInt("badChunk", -1));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-
-            JSObject ret = new JSObject();
-            ret.put("size", actual);
-            ret.put("path", currentFile.getAbsolutePath());
+            JSObject ret = closeStream();
+            launch(ret.getString("path"), call.getInt("index", 0), call.getInt("total", 0));
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("finish failed: " + e.getMessage());
+        }
+    }
+
+    /** 播放缓存里已经写好的文件（重看同一集、自动连播时免掉 8MB 桥接传输） */
+    @PluginMethod
+    public void play(PluginCall call) {
+        try {
+            String path = call.getString("path");
+            if (path == null || path.isEmpty()) { call.reject("no path"); return; }
+            File f = new File(path);
+            if (!f.exists() || f.length() <= 0) { call.reject("missing"); return; }
+            String d = call.getString("diag", "");
+            if (d != null && !d.isEmpty()) diagText = d;
+            launch(f.getAbsolutePath(), call.getInt("index", 0), call.getInt("total", 0));
+            JSObject ret = new JSObject();
+            ret.put("size", f.length());
+            ret.put("path", f.getAbsolutePath());
+            ret.put("reused", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("play failed: " + e.getMessage());
+        }
+    }
+
+    private JSObject closeStream() throws Exception {
+        if (currentOut != null) {
+            try { currentOut.close(); } catch (Exception ignore) { }
+            currentOut = null;
+        }
+        if (currentFile == null) throw new Exception("not prepared");
+        JSObject ret = new JSObject();
+        ret.put("size", currentFile.length());
+        ret.put("path", currentFile.getAbsolutePath());
+        return ret;
+    }
+
+    private void launch(String path, int index, int total) {
+        Intent intent = new Intent(getContext(), PlayerActivity.class);
+        intent.putExtra("path", path);
+        intent.putExtra("diag", diagText);
+        intent.putExtra("index", index);
+        intent.putExtra("total", total);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+    }
+
+    /** 缓存目录只保留最近 5 个片段文件（正在播放的一定是其中之一）。
+     *  留 5 个是为了"来回点前后几集"和自动连播时能直接复用已写好的文件。 */
+    private void cleanupOld(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null || fs.length <= 5) return;
+        java.util.Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        for (int i = 5; i < fs.length; i++) {
+            try { fs[i].delete(); } catch (Exception ignore) {}
         }
     }
 }

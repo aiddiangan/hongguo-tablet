@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
-import { openInSystemPlayer, ABORT_JOB } from '../video-opener.js';
+import {
+  openInSystemPlayer, playFile, saveToCache, onEnded, ABORT_JOB,
+} from '../video-opener.js';
 
 /** 每一步都给硬超时：任何一环卡住都要能落到"重试"，而不是无限转圈 */
 function withTimeout(promise, ms, msg) {
@@ -13,6 +15,9 @@ function withTimeout(promise, ms, msg) {
   });
 }
 
+/** 下载阶段允许的最长静默时间：超过这个时间没有任何字节到达就判定为卡死 */
+const STALL_MS = 25000;
+
 export default function Player({ session, onBack }) {
   const videoRef = useRef(null);
   const blobUrlRef = useRef(null);
@@ -24,51 +29,108 @@ export default function Player({ session, onBack }) {
   const [slow, setSlow] = useState(false);  // 超过 8 秒给个提示
   const [codec, setCodec] = useState('');
   const [systemOpened, setSystemOpened] = useState(false);
-  const [openNote, setOpenNote] = useState('已调用系统播放器播放这一集');
-  const cacheRef = useRef(new Map()); // vid_index -> Blob URL
-  const jobRef = useRef(0);           // 每次点击递增，过期任务的结果直接丢弃
+  const [openNote, setOpenNote] = useState('正在内置播放器中播放');
+  const jobRef = useRef(0);                 // 每次点击递增，过期任务的结果直接丢弃
+  const ctrlRef = useRef(null);             // 当前下载的 AbortController
+  const activeRef = useRef({ idx: 0, id: 0, done: true });
+  const fileCacheRef = useRef(new Map());   // vid_index -> { path } 已写好的文件
+
+  // 预下载（下一集）状态
+  const prefetchRef = useRef(null);         // 指向最新的 prefetchEpisode
+  const prefetchTokenRef = useRef(0);
+  const prefetchCtrlRef = useRef(null);
+  const prefetchingRef = useRef(new Set());
 
   const episodes = session?.episodes || [];
   const seriesId = session?.seriesId;
 
   useEffect(() => { if (session?.startIndex) setCurrent(session.startIndex); }, [session]);
 
+  /** 取消正在进行的预下载（用户点了别的集，预下载就没意义了） */
+  const stopPrefetch = useCallback(() => {
+    prefetchTokenRef.current++;
+    if (prefetchCtrlRef.current) {
+      try { prefetchCtrlRef.current.abort(); } catch (_) { /* ignore */ }
+      prefetchCtrlRef.current = null;
+    }
+  }, []);
+
   const playEpisode = useCallback(async (idx) => {
     if (!episodes.length || !seriesId) return;
     const ep = episodes.find(e => Number(e.vid_index) === Number(idx));
     if (!ep) return;
 
-    // 每次点击分配一个新任务号；旧任务在下一个检查点自行放弃。
-    // 这样连续点选集时不会出现两个准备流程互相踩（正是"卡在正在解密视频"的原因）。
+    // 同一集已经在准备中（连点同一集）：直接忽略，不重复下载
+    const act = activeRef.current;
+    if (!act.done && Number(act.idx) === Number(idx)) return;
+
+    // 新任务号 + 立刻掐掉上一个下载与预下载。
+    // 没有这一步的话，连点选集 = 同时发起多路 8MB 下载，全都无法中止，
+    // 会把 WebView 的连接数吃光 → 卡在"下载视频"或报 Failed to fetch。
     const job = ++jobRef.current;
+    if (ctrlRef.current) { try { ctrlRef.current.abort(); } catch (_) { /* ignore */ } }
+    stopPrefetch();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    activeRef.current = { idx: Number(idx), id: job, done: false };
     const alive = () => jobRef.current === job;
+    const total = episodes.length;
 
     setCurrent(idx);
     setError(''); setProgress(0); setSystemOpened(false); setStep(''); setSlow(false);
 
-    // 命中缓存
-    if (cacheRef.current.has(idx)) {
-      if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
-      blobUrlRef.current = cacheRef.current.get(idx);
-      if (videoRef.current) { videoRef.current.src = blobUrlRef.current; videoRef.current.load(); videoRef.current.play().catch(() => {}); }
-      setStatus('');
-      return;
-    }
-
     const slowTimer = setTimeout(() => { if (alive()) setSlow(true); }, 8000);
+    let stallTimer = null;
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        if (alive()) { try { ctrl.abort(); } catch (_) { /* ignore */ } }
+      }, STALL_MS);
+    };
+
     try {
+      // 1) 已经写过这一集（预下载命中）：直接播这个文件，省掉下载 + 8MB 桥接
+      const cached = fileCacheRef.current.get(idx);
+      if (cached) {
+        setStatus('loading'); setStep('打开缓存');
+        try {
+          const r = await playFile(cached.path, { index: Number(idx), total });
+          if (!alive()) return;
+          if (r && r.size != null) {
+            setStatus('');
+            setOpenNote('正在内置播放器中播放这一集');
+            setSystemOpened(true);
+            if (prefetchRef.current) prefetchRef.current(idx + 1);
+            return;
+          }
+        } catch (_) {
+          fileCacheRef.current.delete(idx);   // 文件被原生侧清掉了，走完整流程
+        }
+        if (!alive()) return;
+      }
+
       setStatus('loading'); setStep('获取片源');
       const playInfo = await withTimeout(getPlayInfo(ep.vid, seriesId, ep.vid_index), 30000, '获取片源超时');
       if (!alive()) return;
       if (!playInfo.url) throw new Error('未获取到播放地址');
       setCodec(playInfo.codec || '');
 
-      setStatus('decrypting'); setStep('下载视频');
+      // 2) 下载（可中止，带真实进度）
+      setStatus('decrypting'); setStep('下载视频'); setProgress(0);
       const diag = {};
-      const bytes = await withTimeout(fetchDecryptedBytes(playInfo, (e) => {
-        if (alive() && e.total) setProgress(Math.round(e.loaded / e.total * 100));
-      }, diag), 90000, '下载超时');
+      armStall();
+      let bytes;
+      try {
+        bytes = await fetchDecryptedBytes(playInfo, (e) => {
+          if (!alive()) return;
+          armStall();
+          if (e && e.total) setProgress(Math.min(99, Math.round(e.loaded / e.total * 100)));
+        }, diag, { signal: ctrl.signal });
+      } finally {
+        if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
+      }
       if (!alive()) return;
+      setProgress(100);
 
       const isHevc = /hevc|h265|hvc1|hev1|bytevc/i.test(String(playInfo.codec || ''));
       if (isHevc) {
@@ -77,9 +139,11 @@ export default function Player({ session, onBack }) {
         const v = videoRef.current;
         if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* ignore */ } }
         // WebView 的 <video> 大多不支持 HEVC 硬解；交给内置播放页（ExoPlayer 硬解）
-        setStep('写入播放器');
+        setStep('写入播放器'); setProgress(0);
         const res = await withTimeout(
-          openInSystemPlayer(bytes, `第${idx}集.mp4`, diag, (p) => { if (alive()) setProgress(p); }, alive),
+          openInSystemPlayer(bytes, `第${idx}集.mp4`, diag,
+            (p) => { if (alive()) setProgress(p); }, alive,
+            { index: Number(idx), total }),
           90000, '准备播放超时',
         );
         if (!alive()) return;
@@ -87,16 +151,17 @@ export default function Player({ session, onBack }) {
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
+          if (res && res.path) fileCacheRef.current.set(idx, { path: res.path });
           const bad = res?.badChunk != null && res.badChunk >= 0 ? ` · 第${res.badChunk}块损坏` : '';
           const secs = res?.ms != null ? (res.ms / 1000).toFixed(1) : '?';
           setOpenNote(`正在内置播放器中播放这一集（准备 ${secs}s）` + bad);
         }
         setSystemOpened(true);
+        if (prefetchRef.current) prefetchRef.current(idx + 1);   // 边看边备好下一集
         return;
       }
       const blob = new Blob([bytes], { type: 'video/mp4' });
       const url = URL.createObjectURL(blob);
-      cacheRef.current.set(idx, url);
       if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
       blobUrlRef.current = url;
       if (videoRef.current) {
@@ -110,22 +175,91 @@ export default function Player({ session, onBack }) {
       const msg = (e && e.message) || '';
       // ABORT_JOB / superseded 都表示"这次请求被新请求取代"，不该弹错误
       if (msg === ABORT_JOB || /superseded/i.test(msg)) return;
-      if (msg === '准备播放超时' || msg === '写入超时' || msg === '写入器初始化超时' || msg === '启动播放器超时') {
-        setStatus('error');
-        setError('准备视频超时，请点重试');
-        return;
-      }
       setStatus('error');
-      setError(msg || '加载失败');
+      if (e && e.aborted) setError('下载卡住或已中断，请点重试');
+      else if (e && e.network) setError('网络请求失败，请重试');
+      else if (/超时/.test(msg)) setError('准备视频超时，请点重试');
+      else setError(msg || '加载失败');
     } finally {
       clearTimeout(slowTimer);
-      if (alive()) setStep('');
+      if (stallTimer) clearTimeout(stallTimer);
+      const a = activeRef.current;
+      if (a.id === job) {
+        a.done = true;
+        if (alive()) setStep('');
+      }
+      if (ctrlRef.current === ctrl) ctrlRef.current = null;
+    }
+  }, [episodes, seriesId, stopPrefetch]);
+
+  /** 后台把下一集下载并写好：播完自动连播时基本是秒开 */
+  const prefetchEpisode = useCallback(async (idx) => {
+    if (!episodes.length || !seriesId) return;
+    if (fileCacheRef.current.has(idx) || prefetchingRef.current.has(idx)) return;
+    const ep = episodes.find(e => Number(e.vid_index) === Number(idx));
+    if (!ep) return;
+
+    const token = ++prefetchTokenRef.current;
+    const ctrl = new AbortController();
+    prefetchCtrlRef.current = ctrl;
+    const alive = () => prefetchTokenRef.current === token;
+    prefetchingRef.current.add(Number(idx));
+    try {
+      const playInfo = await getPlayInfo(ep.vid, seriesId, ep.vid_index);
+      if (!alive() || !playInfo.url) return;
+      const bytes = await fetchDecryptedBytes(playInfo, null, null, { signal: ctrl.signal });
+      if (!alive()) return;
+      const written = await saveToCache(bytes, `第${idx}集.mp4`, null, null, alive);
+      if (!alive() || !written || !written.path) return;
+      fileCacheRef.current.set(Number(idx), { path: written.path });
+    } catch (_) {
+      // 预下载失败不影响正常播放：真要看这集时会走完整流程
+    } finally {
+      prefetchingRef.current.delete(Number(idx));
+      if (prefetchCtrlRef.current === ctrl) prefetchCtrlRef.current = null;
     }
   }, [episodes, seriesId]);
 
+  useEffect(() => { prefetchRef.current = prefetchEpisode; }, [prefetchEpisode]);
+
+  /** 取消当前准备：让在跑的任务失效、掐掉下载，回到可重试状态 */
+  const cancelCurrent = useCallback(() => {
+    jobRef.current++;
+    if (ctrlRef.current) { try { ctrlRef.current.abort(); } catch (_) { /* ignore */ } ctrlRef.current = null; }
+    stopPrefetch();
+    activeRef.current = { idx: 0, id: jobRef.current, done: true };
+    setStatus(''); setProgress(0); setStep(''); setSlow(false);
+  }, [stopPrefetch]);
+
+  // 播放页播完一集 → 自动接下一集（用 ref 拿最新的回调，避免反复注册监听）
+  const playRef = useRef(playEpisode);
+  useEffect(() => { playRef.current = playEpisode; }, [playEpisode]);
+  const epsRef = useRef(episodes);
+  useEffect(() => { epsRef.current = episodes; }, [episodes]);
+
+  useEffect(() => {
+    let handle = null;
+    try {
+      handle = onEnded((ev) => {
+        const finished = Number(ev && ev.index) || 0;
+        if (finished <= 0) return;
+        // 按数组顺序找下一集（vid_index 不一定从 1 连续递增）
+        const list = epsRef.current || [];
+        const pos = list.findIndex(e => Number(e.vid_index) === finished);
+        if (pos < 0 || pos + 1 >= list.length) return;   // 找不到 或 已是最后一集
+        playRef.current(list[pos + 1].vid_index);
+      });
+    } catch (_) { /* 非原生环境忽略 */ }
+    return () => { if (handle && handle.remove) handle.remove(); };
+  }, []);
+
   useEffect(() => {
     if (session) playEpisode(current);
-    return () => { if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current); };
+    return () => {
+      if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
+      prefetchTokenRef.current++;
+      if (prefetchCtrlRef.current) { try { prefetchCtrlRef.current.abort(); } catch (_) { /* ignore */ } }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
@@ -151,7 +285,7 @@ export default function Player({ session, onBack }) {
         {systemOpened && (
           <div className="video-overlay system-open-note">
             <div>{openNote}</div>
-            <div className="overlay-sub">播放完按返回键回到这里</div>
+            <div className="overlay-sub">播完会自动接下一集，按返回键回到这里</div>
           </div>
         )}
 
@@ -160,7 +294,8 @@ export default function Player({ session, onBack }) {
             <div className="overlay-spinner" />
             <div>{status === 'loading' ? '正在获取片源…' : '正在准备视频…'}</div>
             {step && <div className="overlay-sub">{step}{progress > 0 ? ` ${progress}%` : ''}</div>}
-            {slow && <div className="overlay-sub">网络较慢或已卡住，可点「重试」</div>}
+            {slow && <div className="overlay-sub">网络较慢或已卡住，可取消后重试</div>}
+            {slow && <button className="overlay-btn" onClick={cancelCurrent}>取消</button>}
           </div>
         )}
         {status === 'error' && (

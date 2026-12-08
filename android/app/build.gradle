@@ -23,7 +23,7 @@ android {
         }
     }
 
-    // 只保留 arm64-v8a：小米平板等现代设备都是 arm64，去掉 armv7 的 libVLC 可省约 12MB
+    // 已经没有 native so（ExoPlayer 走系统 MediaCodec），这里保留过滤器防止将来误引入
     defaultConfig {
         ndk {
             abiFilters 'arm64-v8a'
@@ -49,13 +49,10 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.core:core:1.9.0"
-    // Media3 ExoPlayer - 内置 HEVC 播放（不依赖系统播放器）
+    // Media3 ExoPlayer —— 唯一播放路径：MediaCodec 硬件解码 + SurfaceView
     def media3_version = '1.2.1'
     implementation "androidx.media3:media3-exoplayer:$media3_version"
     implementation "androidx.media3:media3-ui:$media3_version"
-    // libVLC：自带 ffmpeg 软件解码，HEVC 8/10bit 都能解，不依赖设备硬解能力
-    // 版本锁定 3.6.5：3.7.x 要求 compileSdk 36，本工程是 34
-    implementation 'org.videolan.android:libvlc-all:3.6.5'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"

@@ -22,6 +22,39 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
+/** 读二进制响应体。能流式读就边读边报真实进度（否则界面只能一直显示 0%，
+ *  看起来就像卡死）；拿不到 ReadableStream 的老 WebView 退回 arrayBuffer。 */
+async function readBinary(res, headers, onProgress) {
+  const total = Number(headers['content-length'] || headers['Content-Length'] || 0) || 0;
+  const body = res.body;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    const parts = [];
+    let loaded = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length) {
+          parts.push(value);
+          loaded += value.length;
+          if (onProgress) onProgress({ loaded, total });
+        }
+      }
+    } catch (e) {
+      try { reader.cancel(); } catch (_) { /* ignore */ }
+      throw e;
+    }
+    const out = new Uint8Array(loaded);
+    let off = 0;
+    for (let i = 0; i < parts.length; i++) { out.set(parts[i], off); off += parts[i].length; }
+    return out.buffer;
+  }
+  const buf = await res.arrayBuffer();
+  if (onProgress) onProgress({ loaded: buf.byteLength, total });
+  return buf;
+}
+
 async function request(config) {
   const method = (config.method || 'get').toUpperCase();
   const url = buildUrl(config.url || '', config.params);
@@ -50,6 +83,12 @@ async function request(config) {
     // 完全绕开 CapacitorHttp 的 base64 桥接（那会把 8MB 视频静默截断/错位）。
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), readTimeout);
+    // 外部可取消：连续点选集时上一个下载必须立刻中止，
+    // 否则多路 8MB 并发会把 WebView 的连接数吃光 → 一直卡住 / Failed to fetch。
+    if (config.signal) {
+      if (config.signal.aborted) ctrl.abort();
+      else config.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+    }
     try {
       const rawFetch = (typeof window !== 'undefined' && window.CapacitorWebFetch) ||
         (typeof globalThis !== 'undefined' && globalThis.CapacitorWebFetch) ||
@@ -76,8 +115,23 @@ async function request(config) {
       if (status >= 400) {
         // 失败时读文本响应体，便于把 403 原因显示到界面诊断
         raw = await res.text().catch(() => '');
-      } else if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
-      else raw = await res.text();
+      } else if (config.responseType === 'arraybuffer') {
+        raw = await readBinary(res, respHeaders, config.onDownloadProgress);
+      } else raw = await res.text();
+    } catch (e) {
+      // 中止（超时/被新请求取代）统一成可识别的错误，避免把 "AbortError" 直接抛给界面
+      if (ctrl.signal.aborted || /abort/i.test(String(e && e.name))) {
+        const err = new Error('download aborted');
+        err.aborted = true;
+        throw err;
+      }
+      // WebView 在连接耗尽/断网时抛的就是 "Failed to fetch"，加个可读前缀
+      if (e && /failed to fetch|network/i.test(String(e.message || ''))) {
+        const err = new Error('网络请求失败：' + (e.message || 'Failed to fetch'));
+        err.network = true;
+        throw err;
+      }
+      throw e;
     } finally { clearTimeout(timer); }
   } else if (isNative && typeof CapacitorHttp.request === 'function') {
     const res = await CapacitorHttp.request({

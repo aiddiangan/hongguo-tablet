@@ -8,7 +8,9 @@ const VideoOpener = registerPlugin('VideoOpener', {
   web: {
     prepare: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     append: async () => {},
+    commit: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     finish: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
+    play: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
   },
 });
 
@@ -35,57 +37,86 @@ function toBase64(bytes) {
   return btoa(bin);
 }
 
-// 全局串行队列：同一时刻只允许一个 prepare→append*→finish 序列。
-// 不开这个的话，连续点选集会有两个任务交错写同一个文件、抢占同一个插件状态，
-// 最终某个 append 的回调永远不回来 → 卡在"正在解密视频"。
+// 全局串行队列：原生插件只有一个写入器，同一时刻只允许一个 prepare→append*→commit 序列。
+// 不开这个的话，连续点选集会让两个任务交错写文件、抢占同一个插件状态，
+// 最终某个 append 的回调永远不回来 → 卡在"正在准备视频"。
 let chain = Promise.resolve();
 
-/** bytes: Uint8Array（已解密的 MP4）；name: 文件名。
- *  onProgress(pct) 写文件阶段进度；alive() 返回 false 时尽快中止（已被新请求取代）。 */
-export async function openInSystemPlayer(bytes, name, diag, onProgress, alive) {
+async function withWriteLock(fn, alive) {
+  if (alive && !alive()) throw new Error(ABORT_JOB);
   const prev = chain;
   let release;
   chain = new Promise((r) => { release = r; });
   await prev;
   try {
-    return await doOpen(bytes, name, diag, onProgress, alive);
+    // 排队期间可能已经被新的点击取代：这时绝不能再去写 8MB 文件，
+    // 否则新任务要排在它后面等，界面又变成"卡住"。
+    if (alive && !alive()) throw new Error(ABORT_JOB);
+    return await fn();
   } finally {
     release();
   }
 }
 
-async function doOpen(bytes, name, diag, onProgress, alive) {
-  const aborted = () => alive && !alive();
+function diagText(diag, bytes) {
   const dlMatch = diag && diag.cl !== '?' ? (Number(diag.cl) === Number(diag.got) ? 'OK' : '截断!') : '未知';
-  const dText = [
+  return [
     '下载 CL=' + (diag?.cl ?? '?') + ' got=' + (diag?.got ?? '?') + ' [' + dlMatch + '] st=' + (diag?.status ?? '?')
       + (diag?.msDl != null ? ' ' + diag.msDl + 'ms' : ''),
     '解密 ' + (diag?.pre ?? '?') + '->' + (diag?.post ?? '?') + ' bytes=' + bytes.length
       + (diag?.msDec != null ? ' ' + diag.msDec + 'ms' : ''),
     'BOX ' + (diag?.boxes ?? '?'),
   ].join('\n');
+}
 
-  // 唯一文件名：固定 video.mp4 会在连续播放时把"正在播放的那个文件"覆盖掉，
-  // 播放器随即读出错乱数据。每次准备用独立文件，旧文件由原生侧清理。
-  const uniq = 'v_' + Date.now() + '_' + Math.floor(Math.random() * 1000) + '.mp4';
-  await withTimeout(VideoOpener.prepare({ name: uniq, diag: dText }), 8000, '写入器初始化超时');
+/** 只写文件，不播放。用于"预下载下一集"。返回 { path, size } */
+export async function saveToCache(bytes, name, diag, onProgress, alive) {
+  return withWriteLock(async () => {
+    // 唯一文件名：固定 video.mp4 会在连续播放时把"正在播放的那个文件"覆盖掉。
+    const uniq = 'v_' + Date.now() + '_' + Math.floor(Math.random() * 1000) + '.mp4';
+    await withTimeout(VideoOpener.prepare({ name: uniq, diag: diagText(diag, bytes) }), 8000, '写入器初始化超时');
 
+    // 每块 128KB：8MB 只需 63 次桥接往返（原来 32KB 要 249 次，正是"转圈久"的主因）。
+    // 保留 len/sum 双校验，一旦桥接截断/错位会立刻记到 badChunk。
+    const CHUNK = 128 * 1024;
+    let badChunk = -1;
+    let idx = 0;
+    for (let i = 0; i < bytes.length; i += CHUNK, idx++) {
+      if (alive && !alive()) throw new Error(ABORT_JOB);
+      const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+      let sum = 0;
+      for (let j = 0; j < slice.length; j++) sum += slice[j];
+      const r = await withTimeout(VideoOpener.append({ data: toBase64(slice) }), 12000, '写入超时');
+      if (r && (Number(r.len) !== slice.length || Number(r.sum) !== sum)) badChunk = badChunk < 0 ? idx : badChunk;
+      if (onProgress) onProgress(Math.round((i + slice.length) / bytes.length * 100));
+    }
+    if (alive && !alive()) throw new Error(ABORT_JOB);
+    const res = await withTimeout(VideoOpener.commit({ badChunk }), 12000, '写入完成超时');
+    return { ...(res || {}), badChunk };
+  }, alive);
+}
+
+/** 播放缓存里已经写好的文件：从点击到出画基本是瞬时的 */
+export async function playFile(path, meta) {
+  const res = await withTimeout(VideoOpener.play({
+    path,
+    index: (meta && meta.index) || 0,
+    total: (meta && meta.total) || 0,
+    diag: (meta && meta.diag) || '',
+  }), 12000, '启动播放器超时');
+  return res || {};
+}
+
+/** 写入 + 立即播放。meta: { index, total } */
+export async function openInSystemPlayer(bytes, name, diag, onProgress, alive, meta) {
   const t0 = Date.now();
-  // 每块 128KB：8MB 只需 63 次桥接往返（原来 32KB 要 249 次，正是"转圈久"的主因）。
-  // 保留 len/sum 双校验，一旦桥接截断/错位会立刻记到 badChunk。
-  const CHUNK = 128 * 1024;
-  let badChunk = -1;
-  let idx = 0;
-  for (let i = 0; i < bytes.length; i += CHUNK, idx++) {
-    if (aborted()) throw new Error(ABORT_JOB);
-    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
-    let sum = 0;
-    for (let j = 0; j < slice.length; j++) sum += slice[j];
-    const r = await withTimeout(VideoOpener.append({ data: toBase64(slice) }), 12000, '写入超时');
-    if (r && (Number(r.len) !== slice.length || Number(r.sum) !== sum)) badChunk = badChunk < 0 ? idx : badChunk;
-    if (onProgress) onProgress(Math.round((i + slice.length) / bytes.length * 100));
-  }
-  if (aborted()) throw new Error(ABORT_JOB);
-  const res = await withTimeout(VideoOpener.finish({ badChunk }), 12000, '启动播放器超时');
-  return { ...(res || {}), badChunk, ms: Date.now() - t0 };
+  const written = await saveToCache(bytes, name, diag, onProgress, alive);
+  if (alive && !alive()) throw new Error(ABORT_JOB);
+  await playFile(written.path, meta);
+  return { ...written, ms: Date.now() - t0 };
+}
+
+/** 订阅"一集播完"事件（内置播放页在 STATE_ENDED 时发出） */
+export function onEnded(cb) {
+  return VideoOpener.addListener('ended', cb);
 }
