@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -108,6 +109,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         buildUi();
         hideSystemBars();
+        keepWebViewAlive();
 
         if (file == null || !file.exists() || file.length() <= 0) {
             showTip("视频文件不存在，请返回重试", false);
@@ -140,7 +142,8 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(videoBox, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        playerView = new PlayerView(this);
+        playerView = (PlayerView) LayoutInflater.from(this)
+                .inflate(R.layout.player_texture, videoBox, false);
         playerView.setUseController(true);
         playerView.setControllerShowTimeoutMs(4000);
         playerView.setShutterBackgroundColor(Color.TRANSPARENT);
@@ -635,6 +638,22 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    /** 关键：播放页盖在 WebView 上时，WebView 里的 JS 还负责「下载并准备下一集」。
+     *  但 Chromium 会在宿主不可见时把渲染进程降级，JS 的网络请求与回调被挂起 ——
+     *  那正是"播完不连播、点选集没反应，退出播放页才突然下载并弹回来"的原因。
+     *  这里主动把 WebView 唤醒（resumeTimers + onResume），并配合 theme 的
+     *  windowIsTranslucent（宿主只 onPause 不 onStop），让 JS 在播放期间照常工作。 */
+    private void keepWebViewAlive() {
+        try {
+            VideoOpenerPlugin p = VideoOpenerPlugin.getInstance();
+            if (p == null || p.getBridge() == null) return;
+            android.webkit.WebView wv = p.getBridge().getWebView();
+            if (wv == null) return;
+            wv.resumeTimers();
+            wv.onResume();
+        } catch (Throwable ignore) { }
+    }
+
     // --------------------------------------------------------- 生命周期
 
     @Override
@@ -660,6 +679,7 @@ public class PlayerActivity extends AppCompatActivity {
         super.onResume();
         hideSystemBars();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        keepWebViewAlive();
     }
 
     @Override

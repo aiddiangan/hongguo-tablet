@@ -22,12 +22,18 @@
 
     <!-- 播放页主题：只能用 windowBackground，绝对不要设 android:background。
          theme 级 android:background 会作为「所有 View 的默认背景」被应用到本 Activity 的
-         每一个 View，包括 VLC / ExoPlayer 创建的 SurfaceView 和 PlayerView 的 shutter。
+         每一个 View，包括 ExoPlayer 创建的 SurfaceView 和 PlayerView 的 shutter。
          SurfaceView 的视频内容在独立图层、靠"打洞"透出来，一旦被刷上不透明黑底，
-         洞口就被涂死 → 解码正常但画面全黑（右上角抓帧小窗却能看到真实画面）。 -->
+         洞口就被涂死 → 解码正常但画面全黑（右上角抓帧小窗却能看到真实画面）。
+         windowIsTranslucent=true 是为了让下面的 WebView Activity 只 onPause 不 onStop：
+         WebView 一旦 onStop，Chromium 会把渲染进程降级，JS 的网络请求和回调会被挂起，
+         表现为"播完不连播、点选集没反应，退出播放页才突然开始下载并弹回来"。 -->
     <style name="AppTheme.VideoPlayer" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowShowWallpaper">false</item>
     </style>
 </resources>

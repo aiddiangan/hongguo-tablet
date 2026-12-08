@@ -40,6 +40,11 @@ public class VideoOpenerPlugin extends Plugin {
         instance = this;
     }
 
+    /** 供播放页拿 WebView 用（让 WebView 在播放期间保持活跃，见 PlayerActivity） */
+    static VideoOpenerPlugin getInstance() {
+        return instance;
+    }
+
     /** 由 PlayerActivity 在播放结束时调用：请求 JS 准备下一集 */
     static void notifyEnded(final int finishedIndex) {
         final VideoOpenerPlugin p = instance;
