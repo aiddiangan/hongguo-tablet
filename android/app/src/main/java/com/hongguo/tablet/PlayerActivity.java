@@ -2,7 +2,9 @@ package com.hongguo.tablet;
 
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaExtractor;
@@ -65,6 +67,12 @@ import java.util.List;
  *   sys      外部播放器
  * 每路都会在 2.5s / 6s 抓一帧，右上角小窗显示「实际解出来的画面」，
  * 并打印亮度。小窗有画面而大画面黑 = 图层合成问题；小窗也黑 = 解码输出问题。
+ *
+ * 2026-12-08 定位：真机上四路都是「小窗有画面、大画面纯黑」，根因是
+ * AppTheme.VideoPlayer 里的 theme 级 android:background 把 SurfaceView / shutter
+ * 全刷成不透明黑底，盖住了视频图层。已删除该项，并显式把视频 View 设透明。
+ * 另外提供「画面兜底」：把抓到的帧画到铺满全屏的普通 ImageView（一定会被合成），
+ * 即使某机型原生 Surface 仍不显示，也能直接看到画面。
  */
 public class PlayerActivity extends AppCompatActivity {
 
@@ -85,6 +93,14 @@ public class PlayerActivity extends AppCompatActivity {
     private ImageView thumb;
     private LinearLayout bar;
     private String currentMode = "";
+
+    // 全屏「画面兜底」层：普通 ImageView，Bitmap 由抓帧循环持续写入
+    private ImageView fullFrame;
+    private Bitmap frameBitmap;
+    private boolean frameOverlay = true;   // 默认开，装上就能看到画面
+    private boolean grabbing = false;
+    private Runnable grabber;
+    private static final int FW = 540, FH = 960;   // 竖屏 9:16，1/2 分辨率够用且省带宽
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -147,11 +163,22 @@ public class PlayerActivity extends AppCompatActivity {
         stage.addView(videoHost, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // 全屏兜底层：普通 View，一定参与窗口合成。frameBitmap 被抓帧循环反复覆盖写入，
+        // 用同一块 Bitmap 避免每帧分配（540x960x4 约 2MB），只 invalidate 触发重绘。
+        frameBitmap = Bitmap.createBitmap(FW, FH, Bitmap.Config.ARGB_8888);
+        fullFrame = new ImageView(this);
+        fullFrame.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        fullFrame.setBackgroundColor(Color.TRANSPARENT);
+        fullFrame.setImageBitmap(frameBitmap);
+        fullFrame.setVisibility(frameOverlay ? View.VISIBLE : View.GONE);
+        stage.addView(fullFrame, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         // 解码结果小窗：普通 View，截图一定能拍到，用来当"解码是否成功"的物证
         thumb = new ImageView(this);
         thumb.setBackgroundColor(Color.RED);
         thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(200), dp(112),
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(90), dp(160),
                 Gravity.TOP | Gravity.RIGHT);
         tlp.topMargin = dp(8);
         tlp.rightMargin = dp(8);
@@ -180,6 +207,7 @@ public class PlayerActivity extends AppCompatActivity {
         addButton("Exo纹理", "exo");
         addButton("Exo表层", "exo-sv");
         addButton("系统", "sys");
+        addButton("画面兜底:" + (frameOverlay ? "开" : "关"), "__overlay");
         addButton("重播", "__replay");
     }
 
@@ -198,6 +226,7 @@ public class PlayerActivity extends AppCompatActivity {
         b.setLayoutParams(lp);
         b.setOnClickListener(v -> {
             if ("__replay".equals(mode)) playMode(currentMode.isEmpty() ? "vlc-sw" : currentMode);
+            else if ("__overlay".equals(mode)) toggleOverlay();
             else playMode(mode);
         });
         bar.addView(b);
@@ -213,6 +242,7 @@ public class PlayerActivity extends AppCompatActivity {
         String text = state
                 + (probe.isEmpty() ? "" : ("\n" + probe))
                 + (currentMode.isEmpty() ? "" : ("\n模式: " + modeLabel(currentMode) + (firstFrame ? " · 已出画" : "")))
+                + "\n画面: " + (frameOverlay ? "兜底绘制(普通 View，必定可见)" : "原生 Surface/TextureView")
                 + (file == null ? "" : ("\n文件: " + file.length() + " B"))
                 + (trackInfo.isEmpty() ? "" : ("\n" + trackInfo))
                 + (diagBase.isEmpty() ? "" : ("\n" + diagBase));
@@ -304,6 +334,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void playMode(final String mode) {
         handler.removeCallbacksAndMessages(null);
+        stopGrabbing();
         currentMode = mode;
         firstFrame = false;
         probe = "";
@@ -316,17 +347,18 @@ public class PlayerActivity extends AppCompatActivity {
 
         if ("sys".equals(mode)) {
             openSystem();
-            return;
-        }
-        if ("exo".equals(mode)) {
+        } else if ("exo".equals(mode)) {
             startExo(true);
-            return;
-        }
-        if ("exo-sv".equals(mode)) {
+        } else if ("exo-sv".equals(mode)) {
             startExo(false);
-            return;
+        } else {
+            startVlc("vlc-sw".equals(mode));
         }
-        startVlc("vlc-sw".equals(mode));
+        if (!"sys".equals(mode)) {
+            // 有些播放器会延迟创建 SurfaceView，等 800ms 再清一次背景
+            handler.postDelayed(() -> clearVideoBackgrounds(videoHost), 800);
+            if (frameOverlay) handler.postDelayed(this::startGrabbing, 400);
+        }
     }
 
     private void failWith(String why) {
@@ -377,14 +409,14 @@ public class PlayerActivity extends AppCompatActivity {
                     return;
                 }
                 try {
-                    showSample(tv.getBitmap(160, 90), "TextureView");
+                    showSample(tv.getBitmap(90, 160), "TextureView");
                 } catch (Throwable t) {
                     probe = "采样失败(Texture): " + t.getClass().getSimpleName();
                     render();
                 }
             } else if (v instanceof SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 SurfaceView sv = (SurfaceView) v;
-                final Bitmap bmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888);
+                final Bitmap bmp = Bitmap.createBitmap(90, 160, Bitmap.Config.ARGB_8888);
                 try {
                     PixelCopy.request(sv, bmp, result -> {
                         if (!tag.equals(currentMode)) return;
@@ -443,6 +475,82 @@ public class PlayerActivity extends AppCompatActivity {
         return null;
     }
 
+    // ------------------------------------------------------- 全屏兜底绘制
+
+    /** 普通 ImageView 一定参与窗口合成，完全不依赖 Surface 图层/z-order。
+     *  右上角小窗已经证明 getBitmap / PixelCopy 能拿到真实帧，把同一帧铺满即可。 */
+    private void toggleOverlay() {
+        frameOverlay = !frameOverlay;
+        fullFrame.setVisibility(frameOverlay ? View.VISIBLE : View.GONE);
+        if (frameOverlay) startGrabbing();
+        else stopGrabbing();
+        render();
+    }
+
+    private void startGrabbing() {
+        stopGrabbing();
+        grabber = new Runnable() {
+            @Override
+            public void run() {
+                if (!frameOverlay) return;
+                captureFullFrame();
+                handler.postDelayed(this, 50);   // ~20fps，短剧够用
+            }
+        };
+        handler.postDelayed(grabber, 60);
+    }
+
+    private void stopGrabbing() {
+        if (grabber != null) {
+            handler.removeCallbacks(grabber);
+            grabber = null;
+        }
+        grabbing = false;
+    }
+
+    /** 把当前解码帧写入复用的 frameBitmap，invalidate 触发全屏重绘（零持续分配）。 */
+    private void captureFullFrame() {
+        if (grabbing || frameBitmap == null || frameBitmap.isRecycled()) return;
+        View v = findVideoView(videoHost);
+        if (v == null) return;
+        if (v instanceof TextureView) {
+            TextureView tv = (TextureView) v;
+            if (!tv.isAvailable()) return;
+            try {
+                Bitmap tmp = tv.getBitmap(FW, FH);
+                if (tmp == null) return;
+                new Canvas(frameBitmap).drawBitmap(tmp, null, new Rect(0, 0, FW, FH), null);
+                tmp.recycle();
+                fullFrame.invalidate();
+            } catch (Throwable ignore) {
+            }
+        } else if (v instanceof SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            grabbing = true;   // PixelCopy 是异步的，防止回调没回来时重复请求
+            try {
+                PixelCopy.request((SurfaceView) v, frameBitmap, result -> {
+                    grabbing = false;
+                    if (result == PixelCopy.SUCCESS && frameOverlay) fullFrame.invalidate();
+                }, handler);
+            } catch (Throwable t) {
+                grabbing = false;
+            }
+        }
+    }
+
+    /** theme 级 android:background 已删除，这里再兜一层：
+     *  把视频容器及其内部所有 SurfaceView / TextureView 的背景显式设透明，
+     *  防止任何不透明黑底盖住 SurfaceView 的"打洞"区域。 */
+    private void clearVideoBackgrounds(View v) {
+        if (v == null) return;
+        if (v instanceof SurfaceView || v instanceof TextureView) {
+            v.setBackgroundColor(Color.TRANSPARENT);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) clearVideoBackgrounds(g.getChildAt(i));
+        }
+    }
+
     // ------------------------------------------------------------- libVLC
 
     private void startVlc(final boolean software) {
@@ -457,10 +565,12 @@ public class PlayerActivity extends AppCompatActivity {
             vlcPlayer = new MediaPlayer(libVlc);
 
             VLCVideoLayout layout = new VLCVideoLayout(this);
+            layout.setBackgroundColor(Color.TRANSPARENT);
             videoHost.addView(layout, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             // 用 SurfaceView：本机型上 VLC 的 TextureView 路径会抛 InflateException
             vlcPlayer.attachViews(layout, null, false, false);
+            clearVideoBackgrounds(layout);   // attachViews 之后内部 SurfaceView 才存在
 
             Media media = new Media(libVlc, Uri.fromFile(file));
             media.setHWDecoderEnabled(!software, !software);
@@ -520,8 +630,12 @@ public class PlayerActivity extends AppCompatActivity {
                 playerView = new PlayerView(this);
                 playerView.setUseController(true);
             }
+            // PlayerView 默认有一层不透明黑色 shutter，首帧回调没隐藏它时会整个盖住画面
+            playerView.setBackgroundColor(Color.TRANSPARENT);
+            playerView.setShutterBackgroundColor(Color.TRANSPARENT);
             videoHost.addView(playerView, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            clearVideoBackgrounds(playerView);
             playerView.setPlayer(exoPlayer);
 
             DefaultDataSource.Factory dsFactory = new DefaultDataSource.Factory(this);
@@ -631,6 +745,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        stopGrabbing();
         releasePlayers();
         super.onDestroy();
     }

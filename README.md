@@ -103,3 +103,28 @@ npm run dev
 顶部黄色文字是链路诊断（下载字节数/BOX 结构/轨道编码/设备解码器列表），点一下可展开。
 
 第三方组件：libVLC (`org.videolan.android:libvlc-all`) 以 LGPLv2.1 授权随 APK 分发，源码见 https://code.videolan.org/videolan/vlc-android 。
+
+## 黑屏根因（2026-12-08 定位）
+
+真机截图证据：四种内置播放模式都是「右上角抓帧小窗有画面、主画面纯黑 (0,0,0)」，
+而系统播放器完全正常。ffprobe 与 ffmpeg 也确认文件是普通 HEVC Main 1080x1920，
+全片解码零错误。所以解码、文件、设备都没问题，是**显示层被盖住**。
+
+根因：`AppTheme.VideoPlayer` 里写了 `<item name="android:background">@android:color/black</item>`。
+theme 级 `android:background` 会作为「所有 View 的默认背景」应用到该 Activity 的每一个
+View，包括 VLC / ExoPlayer 创建的 `SurfaceView` 和 PlayerView 的 shutter。SurfaceView 的
+视频内容在独立图层、靠窗口"打洞"透出，一旦被刷上不透明黑底，洞口就被涂死 → 全黑；
+而 `PixelCopy` / `TextureView.getBitmap` 读的是底层 Surface 缓冲，不受 View 背景影响，
+所以小窗能拿到真实帧。切到「系统」时 `videoHost.removeAllViews()` 清空视频 View，
+容器自身的深蓝灰底色立刻可见，进一步印证。
+
+修复：
+1. 删除播放页主题的 `android:background`（只保留 `android:windowBackground`）；
+2. 递归把视频容器内的 SurfaceView / TextureView 显式设为透明背景，PlayerView 的
+   shutter 设为透明；
+3. 新增「画面兜底」：把抓到的帧以 ~20fps 画进铺满全屏的普通 `ImageView`
+   （复用一块 540x960 Bitmap，零持续分配）。普通 View 一定参与窗口合成，
+   即使某些机型的原生 Surface 图层仍不显示，也能保证出画。
+
+播放页底部「画面兜底:开/关」可切换：开启时必定有画面（分辨率/帧率略低于原生），
+关闭后走修复后的原生 Surface（画质与流畅度最好）。首次验证建议两个状态都试一下。
