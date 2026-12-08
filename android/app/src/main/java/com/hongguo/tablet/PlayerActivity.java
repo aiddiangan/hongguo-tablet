@@ -56,9 +56,10 @@ public class PlayerActivity extends AppCompatActivity {
     /** 当前最上层的播放页。自动连播时新页面会把旧页面结束掉，避免堆栈里堆一串播放页。 */
     private static PlayerActivity sTop;
 
-    private static final int TIP_MS = 2600;
+    private static final int TIP_MS = 1800;
     private static final int PICK_TIMEOUT_MS = 25000;
     private static final int COLS = 5;          // 选集抽屉每行格子数
+    private static final int SEEK_BAR_W_DP = 190; // 快进/快退提示框内进度条宽度
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -73,6 +74,19 @@ public class PlayerActivity extends AppCompatActivity {
     private TextView tip;
     private GestureDetector gestureDetector;
     private final Handler handler = new Handler(Looper.getMainLooper());
+
+    // ---- 水平滑动快进 / 快退（B站式）----
+    private boolean seeking = false;
+    private long seekStartPos = 0;            // 手指按下时的播放位置
+    private long seekTargetPos = 0;           // 预览中的目标位置
+    private float seekStartX = 0;
+    private LinearLayout seekBox;             // 居中的半透明提示框
+    private TextView seekDeltaText;
+    private TextView seekTimeText;
+    private View seekFill;
+    private final Runnable hideSeekBox = () -> {
+        if (!seeking && seekBox != null) seekBox.setVisibility(View.GONE);
+    };
 
     private File file;
     private int index = 0;            // 当前集的 vid_index
@@ -145,10 +159,16 @@ public class PlayerActivity extends AppCompatActivity {
         playerView = (PlayerView) LayoutInflater.from(this)
                 .inflate(R.layout.player_texture, videoBox, false);
         playerView.setUseController(true);
-        playerView.setControllerShowTimeoutMs(4000);
+        // 切集后控制栏不要自动弹出来：它带着一层半透明黑遮罩，会把刚出画的视频压得黑黑的。
+        // 只有用户单击画面时才显示，且 2.5 秒后自动收起（原来 4 秒 + 缓冲时自动重新弹出）。
+        playerView.setControllerAutoShow(false);
+        playerView.setControllerShowTimeoutMs(2500);
+        // 本地文件几乎瞬时就绪，不需要在画面中央盖一层 buffering 遮罩
+        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         playerView.setShutterBackgroundColor(Color.TRANSPARENT);
         playerView.setBackgroundColor(Color.TRANSPARENT);
-        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+        // 控制栏显示时也只做很淡的压暗，别让整个画面变黑
+        softenControllerBackground();
         // 中央的上一集/下一集/快进/快退用不上，去掉免得误触
         playerView.setShowNextButton(false);
         playerView.setShowPreviousButton(false);
@@ -157,19 +177,35 @@ public class PlayerActivity extends AppCompatActivity {
         videoBox.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 双击屏幕暂停 / 再双击继续。手势只"旁听"，不消费事件，
-        // 所以单击呼出控制器、进度条拖动、按钮点击都不受影响。
+        // 手势层：双击暂停/继续、水平滑动快进/快退（B站式）。
+        // 平时只"旁听"不消费，单击呼出控制器、进度条拖动、按钮点击都不受影响；
+        // 一旦识别出滑动 seek，就自己消费后续事件，免得 PlayerView 把它当成一次单击。
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return true; }
+
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (drawerOpened) return false;
+                if (drawerOpened || seeking) return false;
                 togglePlayPause();
                 return true;
             }
+
+            @Override
+            public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+                return onSeekScroll(e1, e2);
+            }
         });
+        gestureDetector.setIsLongpressEnabled(false);
         playerView.setOnTouchListener((v, ev) -> {
             if (gestureDetector != null && !drawerOpened) gestureDetector.onTouchEvent(ev);
-            return false;   // 不消费：事件继续交给 PlayerView 自己处理
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                if (seeking) {
+                    finishSeek(action == MotionEvent.ACTION_UP);
+                    return true;   // 滑动结束不要顺带弹出控制栏
+                }
+            }
+            return seeking;
         });
 
         // 抽屉打开时的遮罩：铺满整屏（在抽屉下层），点左侧任意非抽屉位置就收起抽屉
@@ -205,6 +241,76 @@ public class PlayerActivity extends AppCompatActivity {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         tlp.topMargin = dp(64);
         root.addView(tip, tlp);
+
+        buildSeekBox();
+    }
+
+    /** 控制栏默认会给整个画面盖一层 60% 左右的黑色遮罩（截图里"黑黑的"就是它）。
+     *  不同 media3 版本这个 View 的 id 略有差异，用资源名动态找，找不到就跳过，
+     *  主修复（不自动弹出 + 快速收起）不依赖这里。 */
+    private void softenControllerBackground() {
+        try {
+            int id = getResources().getIdentifier("exo_controller", "id", getPackageName());
+            View ctrl = id != 0 ? playerView.findViewById(id) : null;
+            if (ctrl != null) ctrl.setBackgroundColor(0x26000000);
+            int bgId = getResources().getIdentifier("exo_controller_background", "id", getPackageName());
+            View cbg = bgId != 0 ? playerView.findViewById(bgId) : null;
+            if (cbg != null) cbg.setBackgroundColor(0x26000000);
+        } catch (Throwable ignore) { }
+    }
+
+    /** 快进/快退的居中提示框：目标时间 / 总时长 + 进度条 + 快进(退)了多少 */
+    private void buildSeekBox() {
+        seekBox = new LinearLayout(this);
+        seekBox.setOrientation(LinearLayout.VERTICAL);
+        seekBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xDD14141A);
+        bg.setCornerRadius(dp(14));
+        seekBox.setBackground(bg);
+        seekBox.setPadding(dp(22), dp(14), dp(22), dp(16));
+        seekBox.setVisibility(View.GONE);
+        seekBox.setClickable(false);
+
+        seekDeltaText = new TextView(this);
+        seekDeltaText.setTextColor(0xFFFFC79A);
+        seekDeltaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        seekDeltaText.setGravity(Gravity.CENTER);
+        seekBox.addView(seekDeltaText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        seekTimeText = new TextView(this);
+        seekTimeText.setTextColor(Color.WHITE);
+        seekTimeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        seekTimeText.setGravity(Gravity.CENTER);
+        seekTimeText.setShadowLayer(4f, 0f, 1f, Color.BLACK);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(6);
+        tlp.bottomMargin = dp(12);
+        seekBox.addView(seekTimeText, tlp);
+
+        int barW = dp(SEEK_BAR_W_DP), barH = dp(4);
+        FrameLayout bar = new FrameLayout(this);
+        View track = new View(this);
+        GradientDrawable tbg = new GradientDrawable();
+        tbg.setColor(0x66FFFFFF);
+        tbg.setCornerRadius(dp(2));
+        track.setBackground(tbg);
+        bar.addView(track, new FrameLayout.LayoutParams(barW, barH));
+
+        seekFill = new View(this);
+        GradientDrawable fbg = new GradientDrawable();
+        fbg.setColor(0xFFE08A45);
+        fbg.setCornerRadius(dp(2));
+        seekFill.setBackground(fbg);
+        bar.addView(seekFill, new FrameLayout.LayoutParams(0, barH));
+        seekBox.addView(bar, new LinearLayout.LayoutParams(barW, barH));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        root.addView(seekBox, lp);
     }
 
     private void buildTopBar() {
@@ -220,7 +326,7 @@ public class PlayerActivity extends AppCompatActivity {
         back.setShadowLayer(6f, 0f, 1f, Color.BLACK);
         back.setGravity(Gravity.CENTER);
         back.setPadding(0, 0, 0, dp(4));
-        back.setOnClickListener(v -> finish());
+        back.setOnClickListener(v -> exitToHome());
         topBar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         TextView title = new TextView(this);
@@ -489,12 +595,17 @@ public class PlayerActivity extends AppCompatActivity {
                     msg += " " + error.getCause().getMessage();
                 }
                 showTip("播放失败：" + msg, false);
-                playerView.setOnClickListener(v -> finish());
+                playerView.setOnClickListener(v -> exitToHome());
             }
         });
 
         player.setPlayWhenReady(true);
         player.prepare();
+        // 切集/起播时立刻收起控制栏：否则它会在状态变化时自动弹出，
+        // 半透明黑遮罩把刚出画的视频压暗好几秒（"屏幕黑黑的看去"）。
+        playerView.hideController();
+        if (topBar != null) topBar.setVisibility(View.GONE);
+        if (epButtonFallback != null) epButtonFallback.setVisibility(View.GONE);
         showTip(index > 0 ? ("第 " + index + " 集") : "", true);
         startEndWatch();
     }
@@ -509,6 +620,74 @@ public class PlayerActivity extends AppCompatActivity {
             hideTip();
             player.play();
         }
+    }
+
+    // ------------------------------------------------------ 滑动快进 / 快退
+
+    /** 手势层识别出水平滑动：只在画面中间区域、且横向位移明显时进入 seek 模式。
+     *  顶部返回栏、底部进度条/按钮区域不接管，避免和控件冲突。 */
+    private boolean onSeekScroll(MotionEvent e1, MotionEvent e2) {
+        if (drawerOpened || player == null || ended || e1 == null || e2 == null) return false;
+        float dx = e2.getX() - e1.getX();
+        float dy = e2.getY() - e1.getY();
+        long dur = player.getDuration();
+        if (dur <= 0) return false;
+
+        if (!seeking) {
+            if (Math.abs(dx) < dp(14) || Math.abs(dx) < Math.abs(dy) * 1.15f) return false;
+            float h = playerView.getHeight();
+            float w = playerView.getWidth();
+            if (h > 0 && (e1.getY() < h * 0.12f || e1.getY() > h * 0.80f)) return false;
+            // 屏幕左右边缘留给系统的侧滑返回手势，避免快进/快退和"返回"抢手势
+            if (w > 0 && (e1.getX() < dp(28) || e1.getX() > w - dp(28))) return false;
+            seeking = true;
+            seekStartPos = player.getCurrentPosition();
+            seekStartX = e1.getX();
+            handler.removeCallbacks(hideSeekBox);
+            playerView.hideController();
+            hideTip();
+            seekBox.setVisibility(View.VISIBLE);
+        }
+        updateSeekPreview(e2.getX());
+        return true;
+    }
+
+    private void updateSeekPreview(float x) {
+        long dur = player.getDuration();
+        if (dur <= 0) return;
+        float width = Math.max(1f, playerView.getWidth());
+        // 手指划过整个屏宽 ≈ 最多拖动 2 分钟（短剧一集通常 1~3 分钟，够用）
+        long span = Math.min(dur, 120000L);
+        long delta = Math.round((x - seekStartX) / width * span);
+        long maxPos = Math.max(0, dur - 500);     // 别一滑到底就触发"播完→下一集"
+        long target = Math.max(0, Math.min(maxPos, seekStartPos + delta));
+        seekTargetPos = target;
+
+        long diff = target - seekStartPos;
+        seekDeltaText.setText(diff >= 0
+                ? "▶▶  快进 +" + fmtTime(diff)
+                : "◀◀  快退 -" + fmtTime(-diff));
+        seekTimeText.setText(fmtTime(target) + "  /  " + fmtTime(dur));
+
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) seekFill.getLayoutParams();
+        lp.width = Math.round(dp(SEEK_BAR_W_DP) * (float) target / dur);
+        seekFill.setLayoutParams(lp);
+    }
+
+    /** 松手才真正 seek（拖动过程中不 seek，避免边滑边解码卡顿，和 B 站一致） */
+    private void finishSeek(boolean apply) {
+        if (!seeking) return;
+        seeking = false;
+        if (apply && player != null) player.seekTo(seekTargetPos);
+        handler.removeCallbacks(hideSeekBox);
+        handler.postDelayed(hideSeekBox, 350);
+    }
+
+    private static String fmtTime(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        long m = s / 60, ss = s % 60;
+        if (m >= 60) return String.format("%d:%02d:%02d", m / 60, m % 60, ss);
+        return String.format("%02d:%02d", m, ss);
     }
 
     // ------------------------------------------------- 播完检测（看门狗）
@@ -567,7 +746,7 @@ public class PlayerActivity extends AppCompatActivity {
         int next = nextIndex();
         if (next <= 0) {
             showTip("已经是最后一集", false);
-            playerView.setOnClickListener(v -> finish());
+            playerView.setOnClickListener(v -> exitToHome());
             return;
         }
 
@@ -656,10 +835,27 @@ public class PlayerActivity extends AppCompatActivity {
 
     // --------------------------------------------------------- 生命周期
 
+    /** 用户主动离开播放页（返回键 / 系统侧滑返回手势 / 左上角返回 / 播放失败后点击）。
+     *  先通知 WebView 切回首页「浏览」，再关闭本页：否则 WebView 仍停在黑底的播放 tab，
+     *  用户再按一次返回就直接退出 APP，看起来像"手势后退把 APP 退掉了"。
+     *  注意：自动连播 launchNext 里的 finish 不能走这里，否则切集会跳回浏览页。 */
+    private void exitToHome() {
+        VideoOpenerPlugin.notifyLeave();
+        // 显式把主界面带回前台：有些启动方式下播放页是单独 task，只 finish 会直接退回桌面，
+        // 看起来就像"后退手势把 APP 退掉了"。CLEAR_TOP 会复用已有的主界面实例。
+        try {
+            Intent home = new Intent(this, MainActivity.class);
+            home.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(home);
+        } catch (Throwable ignore) { }
+        finish();
+    }
+
     @Override
     public void onBackPressed() {
         if (drawerOpened) { closeDrawer(); return; }
-        super.onBackPressed();
+        if (seeking) { finishSeek(false); return; }
+        exitToHome();
     }
 
     @Override

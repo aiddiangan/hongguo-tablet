@@ -135,6 +135,12 @@ export function onPlaying(cb) {
   return VideoOpener.addListener('playing', cb);
 }
 
+/** 订阅"用户退出播放页"（返回键 / 系统侧滑返回手势 / 左上角返回）。
+ *  JS 收到后把界面切回首页浏览，避免停在黑底的播放 tab、再按返回就退出 APP。 */
+export function onLeave(cb) {
+  return VideoOpener.addListener('leave', cb);
+}
+
 /** 告诉原生播放页「这一集已经预下载好，播完直接切，不用再问 JS」。
  *  这是自动连播最可靠的一条路：完全不依赖 WebView 是否及时响应事件。 */
 export async function armNext(index, path) {

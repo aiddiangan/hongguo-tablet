@@ -1,0 +1,166 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { getEpisodes } from '../api.js';
+import {
+  listHistory, recordHistory, updateHistoryEpisodes, removeHistory, clearHistory,
+} from '../history.js';
+
+const TABS = [
+  { key: 'all', label: '全部' },
+  { key: 'finished', label: '已看完' },
+  { key: 'unfinished', label: '未看完' },
+];
+
+const SORTS = [
+  { key: 'recent', label: '最近观看' },
+  { key: 'oldest', label: '最早观看' },
+  { key: 'title', label: '按剧名' },
+];
+
+function isFinished(h) {
+  const total = Number(h.total) || 0;
+  return total > 0 && (Number(h.current) || 0) >= total;
+}
+
+export default function History({ onPlay, onGoBrowse }) {
+  const [items, setItems] = useState([]);
+  const [tab, setTab] = useState('all');
+  const [sort, setSort] = useState('recent');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [opening, setOpening] = useState('');
+
+  const refresh = () => setItems(listHistory());
+  useEffect(() => { refresh(); }, []);
+
+  const shown = useMemo(() => {
+    let arr = items.filter(h => tab === 'all'
+      || (tab === 'finished' ? isFinished(h) : !isFinished(h)));
+    if (sort === 'oldest') {
+      arr = [...arr].sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0));
+    } else if (sort === 'title') {
+      arr = [...arr].sort((a, b) => (a.title || '').localeCompare(b.title || '', 'zh'));
+    }
+    return arr;
+  }, [items, tab, sort]);
+
+  const openItem = async (h) => {
+    if (editing) return;
+    let episodes = Array.isArray(h.episodes) ? h.episodes : [];
+    let total = Number(h.total) || episodes.length;
+    if (!episodes.length) {
+      setOpening(h.seriesId);
+      try {
+        const data = await getEpisodes(h.seriesId);
+        episodes = data.episodes || [];
+        total = Number(data.total) || episodes.length;
+      } catch (_) { /* 缓存与接口都拿不到，交给播放页空态 */ }
+      setOpening('');
+    }
+    const cur = Number(h.current) || 1;
+    // 先按缓存的分集秒开续播；再后台刷新分集（追更剧用），不阻塞画面
+    onPlay(h.seriesId, episodes, cur, {
+      cover: h.cover || '',
+      title: h.title || '',
+      badge: h.badge || '',
+      episodeCount: total,
+    });
+    recordHistory({ seriesId: h.seriesId, episodes, total, current: cur });
+    // 4 秒后再刷新分集缓存（追更剧用），避开起播时的接口与下载，不阻塞画面
+    setTimeout(() => {
+      getEpisodes(h.seriesId).then(data => {
+        if (data && Array.isArray(data.episodes) && data.episodes.length) {
+          updateHistoryEpisodes(h.seriesId, data.episodes, data.total || data.episodes.length);
+        }
+      }).catch(() => {});
+    }, 4000);
+  };
+
+  const del = (e, id) => {
+    e.stopPropagation();
+    removeHistory(id);
+    refresh();
+  };
+
+  return (
+    <div className="page history-page">
+      <div className="hist-toolbar">
+        <div className="hist-tabs">
+          {TABS.map(t => (
+            <button key={t.key}
+              className={'hist-tab ' + (tab === t.key ? 'active' : '')}
+              onClick={() => { setTab(t.key); setFilterOpen(false); }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="hist-tools">
+          <div className="filter-wrap">
+            <button className={'tool-btn ' + (filterOpen ? 'active' : '')}
+              onClick={() => setFilterOpen(v => !v)}>筛选</button>
+            {filterOpen && (
+              <div className="filter-menu">
+                {SORTS.map(s => (
+                  <button key={s.key} className={sort === s.key ? 'active' : ''}
+                    onClick={() => { setSort(s.key); setFilterOpen(false); }}>
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button className={'tool-btn ' + (editing ? 'active' : '')}
+            onClick={() => { setEditing(v => !v); setConfirmClear(false); }}>
+            {editing ? '完成' : '编辑'}
+          </button>
+        </div>
+      </div>
+
+      {editing && (
+        <div className="hist-edit-bar">
+          <span className="muted">点封面左上角 ✕ 可删除单条记录</span>
+          {confirmClear ? (
+            <span className="confirm">
+              确定清空全部记录？
+              <button className="danger" onClick={() => { clearHistory(); refresh(); setConfirmClear(false); }}>确定</button>
+              <button onClick={() => setConfirmClear(false)}>取消</button>
+            </span>
+          ) : (
+            <button className="clear-btn" onClick={() => setConfirmClear(true)}>清空全部</button>
+          )}
+        </div>
+      )}
+
+      {shown.length === 0 ? (
+        <div className="hist-empty">
+          <div className="empty">{tab === 'all' ? '还没有观看记录' : '这个分类下还没有记录'}</div>
+          <button className="primary-btn" onClick={onGoBrowse}>去逛逛</button>
+        </div>
+      ) : (
+        <div className="hist-grid">
+          {shown.map(h => (
+            <div key={h.seriesId} className="hist-card" onClick={() => openItem(h)}>
+              <div className="hist-cover">
+                {h.cover
+                  ? <img src={h.cover} alt={h.title || ''} loading="lazy" />
+                  : <div className="cover-ph">暂无封面</div>}
+                {h.badge && <span className="hist-badge">{h.badge}</span>}
+                {opening === h.seriesId && <span className="hist-badge loading-badge">加载中…</span>}
+                {editing && (
+                  <button className="hist-del" onClick={(e) => del(e, h.seriesId)} aria-label="删除">✕</button>
+                )}
+              </div>
+              <div className="hist-title">{h.title || '未命名剧集'}</div>
+              <div className="hist-progress">
+                <span className="cur">{Number(h.current) || 1}集</span>
+                <span className="sep">/</span>
+                <span>{h.total ? `${h.total}集` : '更新中'}</span>
+                {isFinished(h) && <span className="done">已看完</span>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

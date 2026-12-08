@@ -26,7 +26,13 @@ export default function Search({ onPlay }) {
     setOpening(item.series_id);
     try {
       const data = await getEpisodes(item.series_id);
-      onPlay(item.series_id, data.episodes, 1);
+      const badge = item.badge || item.category_name || (item.tags && item.tags[0]) || '';
+      onPlay(item.series_id, data.episodes, 1, {
+        cover: item.cover || '',
+        title: item.series_title || data.series_title || '',
+        badge,
+        episodeCount: Number(data.total) || (data.episodes || []).length || Number(item.episode_count) || 0,
+      });
     } catch (e) {
       setError('拉取分集失败：' + e.message);
     } finally { setOpening(''); }

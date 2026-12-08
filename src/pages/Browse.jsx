@@ -33,7 +33,13 @@ export default function Browse({ onPlay }) {
     setOpening(item.series_id);
     try {
       const data = await getEpisodes(item.series_id);
-      onPlay(item.series_id, data.episodes, 1);
+      const catLabel = (categories.find(c => c.slug === category) || {}).label || '';
+      onPlay(item.series_id, data.episodes, 1, {
+        cover: item.cover || '',
+        title: item.series_title || data.series_title || '',
+        badge: catLabel,
+        episodeCount: Number(data.total) || (data.episodes || []).length || Number(item.episode_count) || 0,
+      });
     } catch (e) {
       setError('拉取分集失败：' + e.message);
     } finally { setOpening(''); }

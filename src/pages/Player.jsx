@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
+import { recordHistory } from '../history.js';
 import {
   openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, ABORT_JOB,
 } from '../video-opener.js';
@@ -92,6 +93,18 @@ export default function Player({ session, onBack }) {
     };
 
     setCurrent(idx);
+    // 写一条观看历史：浏览/搜索进来、点选集、自动连播都会更新同一部剧的进度
+    try {
+      recordHistory({
+        seriesId,
+        title: seriesTitle || session?.seriesTitle || ep.series_title || '',
+        cover: session?.cover || '',
+        badge: session?.badge || '',
+        total: Number(session?.episodeCount || episodes.length) || episodes.length,
+        current: Number(idx),
+        episodes,
+      });
+    } catch (_) { /* localStorage 不可用时不影响播放 */ }
     setError(''); setProgress(0); setSystemOpened(false); setStep(''); setSlow(false);
 
     const slowTimer = setTimeout(() => { if (alive()) setSlow(true); }, 8000);
@@ -205,7 +218,7 @@ export default function Player({ session, onBack }) {
       }
       if (ctrlRef.current === ctrl) ctrlRef.current = null;
     }
-  }, [episodes, seriesId, seriesTitle, stopPrefetch]);
+  }, [episodes, seriesId, seriesTitle, session, stopPrefetch]);
 
   /** 后台把下一集下载并写好：播完自动连播时基本是秒开 */
   const prefetchEpisode = useCallback(async (idx) => {

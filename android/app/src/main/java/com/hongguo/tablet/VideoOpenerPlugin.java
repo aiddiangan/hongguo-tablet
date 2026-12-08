@@ -67,6 +67,13 @@ public class VideoOpenerPlugin extends Plugin {
         });
     }
 
+    /** 用户退出播放页时通知 JS：把 WebView 切回首页「浏览」，别停在黑底的播放 tab */
+    static void notifyLeave() {
+        final VideoOpenerPlugin p = instance;
+        if (p == null || p.getActivity() == null) return;
+        p.getActivity().runOnUiThread(() -> p.notifyListeners("leave", new JSObject()));
+    }
+
     /** JS 预下载完下一集后调用：登记「这集已经写好，播完直接切」 */
     @PluginMethod
     public void armNext(PluginCall call) {
