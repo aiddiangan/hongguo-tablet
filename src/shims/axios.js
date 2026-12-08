@@ -59,6 +59,7 @@ async function request(config) {
         res = await rawFetch(url, {
           method, headers, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
           signal: ctrl.signal, redirect: 'follow',
+          referrerPolicy: 'no-referrer',  // 视频CDN防盗链：WebView默认Referer会导致403
         });
       } catch (e) {
         // 某些 WebView 禁止设置 User-Agent 等头，去掉后重试
@@ -66,13 +67,16 @@ async function request(config) {
         delete safeHeaders['User-Agent']; delete safeHeaders['user-agent'];
         res = await rawFetch(url, {
           method, headers: safeHeaders, ...(fetchBody !== undefined ? { body: fetchBody } : {}),
-          signal: ctrl.signal, redirect: 'follow',
+          signal: ctrl.signal, redirect: 'follow', referrerPolicy: 'no-referrer',
         });
       }
       status = res.status;
       respHeaders = Object.fromEntries(res.headers.entries());
       finalUrl = res.url || url;
-      if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
+      if (status >= 400) {
+        // 失败时读文本响应体，便于把 403 原因显示到界面诊断
+        raw = await res.text().catch(() => '');
+      } else if (config.responseType === 'arraybuffer') raw = await res.arrayBuffer();
       else raw = await res.text();
     } finally { clearTimeout(timer); }
   } else if (isNative && typeof CapacitorHttp.request === 'function') {
@@ -112,7 +116,11 @@ async function request(config) {
 
   const validate = config.validateStatus ? config.validateStatus(status) : (status >= 200 && status < 300);
   if (!validate) {
-    const err = new Error('Request failed with status code ' + status);
+    let detail = '';
+    if (typeof raw === 'string' && raw) {
+      try { const j = JSON.parse(raw); detail = j.message || j.msg || j.detail || ''; } catch (_) { detail = raw.slice(0, 120); }
+    }
+    const err = new Error('Request failed with status code ' + status + (detail ? ' :: ' + detail : ''));
     err.response = { status, data: raw, headers: respHeaders, config };
     err.config = config;
     throw err;
