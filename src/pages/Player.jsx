@@ -307,7 +307,6 @@ export default function Player({ session, onBack }) {
       </div>
 
       {ep?.title && <div className="ep-desc">{ep.title}</div>}
-      {codec && <div className="muted codec-note">编码：{codec}</div>}
 
       <div className="page-head" style={{ marginTop: 16 }}><h3>选集</h3><span className="muted">共 {episodes.length} 集</span></div>
       <div className="ep-grid">
