@@ -102,6 +102,9 @@ export async function playFile(path, meta) {
     path,
     index: (meta && meta.index) || 0,
     total: (meta && meta.total) || 0,
+    // 播放页的「选集」抽屉要这份列表；vid_index 不一定从 1 连续递增
+    episodes: meta && meta.episodes ? JSON.stringify(meta.episodes) : '',
+    title: (meta && meta.title) || '',
     diag: (meta && meta.diag) || '',
   }), 12000, '启动播放器超时');
   return res || {};
@@ -119,4 +122,9 @@ export async function openInSystemPlayer(bytes, name, diag, onProgress, alive, m
 /** 订阅"一集播完"事件（内置播放页在 STATE_ENDED 时发出） */
 export function onEnded(cb) {
   return VideoOpener.addListener('ended', cb);
+}
+
+/** 订阅"用户在内置播放页的选集抽屉里点了某一集"事件 */
+export function onPick(cb) {
+  return VideoOpener.addListener('pick', cb);
 }

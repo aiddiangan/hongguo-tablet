@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
 import {
-  openInSystemPlayer, playFile, saveToCache, onEnded, ABORT_JOB,
+  openInSystemPlayer, playFile, saveToCache, onEnded, onPick, ABORT_JOB,
 } from '../video-opener.js';
 
 /** 每一步都给硬超时：任何一环卡住都要能落到"重试"，而不是无限转圈 */
@@ -43,6 +43,7 @@ export default function Player({ session, onBack }) {
 
   const episodes = session?.episodes || [];
   const seriesId = session?.seriesId;
+  const seriesTitle = session?.seriesTitle || '';
 
   useEffect(() => { if (session?.startIndex) setCurrent(session.startIndex); }, [session]);
 
@@ -75,6 +76,13 @@ export default function Player({ session, onBack }) {
     activeRef.current = { idx: Number(idx), id: job, done: false };
     const alive = () => jobRef.current === job;
     const total = episodes.length;
+    // 播放页的选集抽屉需要整份列表与剧名
+    const meta = {
+      index: Number(idx),
+      total,
+      episodes: episodes.map(e => Number(e.vid_index)),
+      title: seriesTitle || ep.series_title || '',
+    };
 
     setCurrent(idx);
     setError(''); setProgress(0); setSystemOpened(false); setStep(''); setSlow(false);
@@ -94,7 +102,7 @@ export default function Player({ session, onBack }) {
       if (cached) {
         setStatus('loading'); setStep('打开缓存');
         try {
-          const r = await playFile(cached.path, { index: Number(idx), total });
+          const r = await playFile(cached.path, meta);
           if (!alive()) return;
           if (r && r.size != null) {
             setStatus('');
@@ -143,7 +151,7 @@ export default function Player({ session, onBack }) {
         const res = await withTimeout(
           openInSystemPlayer(bytes, `第${idx}集.mp4`, diag,
             (p) => { if (alive()) setProgress(p); }, alive,
-            { index: Number(idx), total }),
+            meta),
           90000, '准备播放超时',
         );
         if (!alive()) return;
@@ -190,7 +198,7 @@ export default function Player({ session, onBack }) {
       }
       if (ctrlRef.current === ctrl) ctrlRef.current = null;
     }
-  }, [episodes, seriesId, stopPrefetch]);
+  }, [episodes, seriesId, seriesTitle, stopPrefetch]);
 
   /** 后台把下一集下载并写好：播完自动连播时基本是秒开 */
   const prefetchEpisode = useCallback(async (idx) => {
@@ -248,6 +256,18 @@ export default function Player({ session, onBack }) {
         const pos = list.findIndex(e => Number(e.vid_index) === finished);
         if (pos < 0 || pos + 1 >= list.length) return;   // 找不到 或 已是最后一集
         playRef.current(list[pos + 1].vid_index);
+      });
+    } catch (_) { /* 非原生环境忽略 */ }
+    return () => { if (handle && handle.remove) handle.remove(); };
+  }, []);
+
+  // 播放页里点「选集」抽屉中的某一集 → 走同一套准备流程
+  useEffect(() => {
+    let handle = null;
+    try {
+      handle = onPick((ev) => {
+        const picked = Number(ev && ev.index) || 0;
+        if (picked > 0) playRef.current(picked);
       });
     } catch (_) { /* 非原生环境忽略 */ }
     return () => { if (handle && handle.remove) handle.remove(); };

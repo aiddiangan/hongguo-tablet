@@ -47,6 +47,17 @@ public class VideoOpenerPlugin extends Plugin {
         });
     }
 
+    /** 由 PlayerActivity 的选集抽屉调用：请求 JS 准备指定的一集 */
+    static void notifyPick(final int pickIndex) {
+        final VideoOpenerPlugin p = instance;
+        if (p == null || p.getActivity() == null) return;
+        p.getActivity().runOnUiThread(() -> {
+            JSObject o = new JSObject();
+            o.put("index", pickIndex);
+            p.notifyListeners("pick", o);
+        });
+    }
+
     @PluginMethod
     public void prepare(PluginCall call) {
         try {
@@ -109,7 +120,7 @@ public class VideoOpenerPlugin extends Plugin {
     public void finish(PluginCall call) {
         try {
             JSObject ret = closeStream();
-            launch(ret.getString("path"), call.getInt("index", 0), call.getInt("total", 0));
+            launch(call, ret.getString("path"));
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("finish failed: " + e.getMessage());
@@ -126,7 +137,7 @@ public class VideoOpenerPlugin extends Plugin {
             if (!f.exists() || f.length() <= 0) { call.reject("missing"); return; }
             String d = call.getString("diag", "");
             if (d != null && !d.isEmpty()) diagText = d;
-            launch(f.getAbsolutePath(), call.getInt("index", 0), call.getInt("total", 0));
+            launch(call, f.getAbsolutePath());
             JSObject ret = new JSObject();
             ret.put("size", f.length());
             ret.put("path", f.getAbsolutePath());
@@ -149,12 +160,15 @@ public class VideoOpenerPlugin extends Plugin {
         return ret;
     }
 
-    private void launch(String path, int index, int total) {
+    private void launch(PluginCall call, String path) {
         Intent intent = new Intent(getContext(), PlayerActivity.class);
         intent.putExtra("path", path);
         intent.putExtra("diag", diagText);
-        intent.putExtra("index", index);
-        intent.putExtra("total", total);
+        intent.putExtra("index", call.getInt("index", 0));
+        intent.putExtra("total", call.getInt("total", 0));
+        // 播放页的选集抽屉需要这份列表（vid_index 不一定连续）
+        intent.putExtra("episodes", call.getString("episodes", ""));
+        intent.putExtra("title", call.getString("title", ""));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
     }
