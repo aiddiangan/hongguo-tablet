@@ -15,7 +15,7 @@ export async function openInSystemPlayer(bytes, name, diag) {
   // 拼全链路诊断文本，交给原生播放页显示（一张截图看全部环节）
   const dlMatch = diag && diag.cl !== '?' ? (Number(diag.cl) === Number(diag.got) ? 'OK' : '截断!') : '未知';
   const dText = [
-    '下载 CL=' + (diag?.cl ?? '?') + ' got=' + (diag?.got ?? '?') + ' [' + dlMatch + ']',
+    '下载 CL=' + (diag?.cl ?? '?') + ' got=' + (diag?.got ?? '?') + ' [' + dlMatch + '] 段=' + (diag?.parts ?? '?') + ' st=' + (diag?.status ?? '?'),
     '解密 ' + (diag?.pre ?? '?') + '->' + (diag?.post ?? '?') + ' bytes=' + bytes.length,
     'BOX ' + (diag?.boxes ?? '?'),
   ].join('\n');

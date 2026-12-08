@@ -151,19 +151,53 @@ function inspectMp4Boxes(buf) {
   return out.join(' ');
 }
 
-/** 下载并解密一集，返回解密后的 Uint8Array。diag 对象会被填入全链路诊断信息 */
+/** 下载并解密一集，返回解密后的 Uint8Array。diag 对象会被填入全链路诊断信息
+ *  关键：视频 8-13MB 一次性走 base64 跨桥接会被截断（实测少 416KB），
+ *  必须用 Range 分段下载（每段 512KB → base64 ~680KB 安全），再拼接。 */
 export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
-  const res = await axios.get(playInfo.url, {
-    responseType: 'arraybuffer', timeout: 120000,
-    headers: playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {},
-    onDownloadProgress: onProgress,
-  });
-  let buf = new Uint8Array(res.data);
-  if (diag) {
+  const baseHeaders = playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {};
+  const CHUNK = 512 * 1024;
+  const parts = [];
+  let total = 0, loaded = 0, lastStatus = 0, declaredCL = '?', rangeOk = false;
+
+  for (;;) {
+    const start = loaded;
+    const end = loaded + CHUNK - 1;
+    const res = await axios.get(playInfo.url, {
+      responseType: 'arraybuffer', timeout: 120000,
+      headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
+    });
+    lastStatus = res.status;
     const h = res.headers || {};
-    diag.cl = h['Content-Length'] || h['content-length'] || '?';
-    diag.got = buf.length;
-    diag.pre = buf.length;
+    declaredCL = h['Content-Length'] || h['content-length'] || declaredCL;
+    const cr = h['Content-Range'] || h['content-range'];
+    if (cr) {
+      const m = /\/(\d+)/.exec(String(cr));
+      if (m) total = Number(m[1]);
+    }
+    const part = new Uint8Array(res.data);
+    if (!part.length) break;
+    parts.push(part);
+    loaded += part.length;
+    if (lastStatus === 206) rangeOk = true;
+    if (onProgress) onProgress({ loaded, total: total || loaded });
+    if (total > 0 && loaded >= total) break;   // 全部拿到
+    if (lastStatus !== 206) break;             // 服务器忽略 Range，已返回全量
+    if (part.length < CHUNK) break;            // 最后一段
+    if (parts.length > 200) break;             // 保险
+  }
+
+  // 拼接所有分段
+  let buf = new Uint8Array(loaded);
+  let o = 0;
+  for (const p of parts) { buf.set(p, o); o += p.length; }
+
+  if (diag) {
+    diag.cl = total || declaredCL;
+    diag.got = loaded;
+    diag.pre = loaded;
+    diag.status = lastStatus + (rangeOk ? '/206' : '');
+    diag.parts = parts.length;
   }
   if (playInfo.keyBuffer) {
     const Buffer = globalThis.Buffer;
