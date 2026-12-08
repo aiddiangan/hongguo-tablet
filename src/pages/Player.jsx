@@ -53,6 +53,33 @@ export default function Player({ session, onBack }) {
   const seriesId = session?.seriesId;
   const seriesTitle = session?.seriesTitle || '';
 
+  // 历史记录要用的元数据放 ref：自动连播走原生直切时不经过 playEpisode，
+  // 但 onPlaying 回调（依赖 []）也能拿到最新的一部剧信息。
+  const metaRef = useRef({});
+  metaRef.current = {
+    seriesId,
+    title: seriesTitle,
+    cover: session?.cover || '',
+    badge: session?.badge || '',
+    total: Number(session?.episodeCount || episodes.length) || episodes.length,
+    episodes,
+  };
+
+  const writeHistory = useCallback((idx) => {
+    try {
+      const m = metaRef.current || {};
+      recordHistory({
+        seriesId: m.seriesId,
+        title: m.title || '',
+        cover: m.cover || '',
+        badge: m.badge || '',
+        total: m.total || 0,
+        current: Number(idx),
+        episodes: m.episodes || [],
+      });
+    } catch (_) { /* localStorage 不可用时不影响播放 */ }
+  }, []);
+
   useEffect(() => { if (session?.startIndex) setCurrent(session.startIndex); }, [session]);
 
   /** 取消正在进行的预下载（用户点了别的集，预下载就没意义了） */
@@ -94,17 +121,7 @@ export default function Player({ session, onBack }) {
 
     setCurrent(idx);
     // 写一条观看历史：浏览/搜索进来、点选集、自动连播都会更新同一部剧的进度
-    try {
-      recordHistory({
-        seriesId,
-        title: seriesTitle || session?.seriesTitle || ep.series_title || '',
-        cover: session?.cover || '',
-        badge: session?.badge || '',
-        total: Number(session?.episodeCount || episodes.length) || episodes.length,
-        current: Number(idx),
-        episodes,
-      });
-    } catch (_) { /* localStorage 不可用时不影响播放 */ }
+    writeHistory(idx);
     setError(''); setProgress(0); setSystemOpened(false); setStep(''); setSlow(false);
 
     const slowTimer = setTimeout(() => { if (alive()) setSlow(true); }, 8000);
@@ -218,7 +235,7 @@ export default function Player({ session, onBack }) {
       }
       if (ctrlRef.current === ctrl) ctrlRef.current = null;
     }
-  }, [episodes, seriesId, seriesTitle, session, stopPrefetch]);
+  }, [episodes, seriesId, seriesTitle, session, stopPrefetch, writeHistory]);
 
   /** 后台把下一集下载并写好：播完自动连播时基本是秒开 */
   const prefetchEpisode = useCallback(async (idx) => {
@@ -303,11 +320,12 @@ export default function Player({ session, onBack }) {
         const playing = Number(ev && ev.index) || 0;
         if (playing <= 0) return;
         setCurrent(playing);
+        writeHistory(playing);   // 原生直切下一集不经过 playEpisode，这里补记进度
         if (prefetchRef.current) prefetchRef.current(nextOf(playing, epsRef.current));
       });
     } catch (_) { /* 非原生环境忽略 */ }
     return () => { if (handle && handle.remove) handle.remove(); };
-  }, []);
+  }, [writeHistory]);
 
   useEffect(() => {
     if (session) playEpisode(current);
