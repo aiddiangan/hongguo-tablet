@@ -55,7 +55,7 @@ export default function Player({ session, onBack }) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
           const bad = res?.badChunk != null && res.badChunk >= 0 ? ` · 第${res.badChunk}块损坏` : '';
-          setOpenNote('正在内置播放器中播放这一集' + bad);
+          setOpenNote('正在内置播放器中播放这一集' + bad + '；若黑屏，点底部「硬解」「Exo」切换解码');
         }
         setSystemOpened(true);
         return;

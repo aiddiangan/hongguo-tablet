@@ -88,3 +88,18 @@ npm run dev
 - `scripts/build-native.mjs`：把桌面版签名模块打包成浏览器 bundle
 - `android/`：Capacitor 生成的 Android 工程
 - `.github/workflows/build-apk.yml`：云端构建配置
+
+## 内置播放器与 HEVC
+
+红果片源多为 HEVC(H.265)，WebView 的 `<video>` 不支持，部分平板自带的系统播放器也解不出来。
+所以 App 内置了播放页 `PlayerActivity`，按下面顺序尝试，前一档失败或 8 秒无画面会自动降级，
+也可以点底部按钮手动切换：
+
+1. `软解` — libVLC + ffmpeg 软件解码（默认，完全不依赖设备解码能力，HEVC 8/10bit 都能解）
+2. `硬解` — libVLC 走硬件解码（省电，能硬解时优先用它更省资源）
+3. `Exo` — ExoPlayer(media3)，带解码器回退
+4. `系统` — 交给外部播放器
+
+顶部黄色文字是链路诊断（下载字节数/BOX 结构/轨道编码/设备解码器列表），点一下可展开。
+
+第三方组件：libVLC (`org.videolan.android:libvlc-all`) 以 LGPLv2.1 授权随 APK 分发，源码见 https://code.videolan.org/videolan/vlc-android 。
