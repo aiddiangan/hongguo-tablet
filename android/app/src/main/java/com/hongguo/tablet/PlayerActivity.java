@@ -76,7 +76,9 @@ import java.util.List;
  */
 public class PlayerActivity extends AppCompatActivity {
 
-    private static final String[] CHAIN = {"vlc-sw", "vlc-hw", "exo", "exo-sv"};
+    // 默认 exo-sv：ExoPlayer + SurfaceView + MediaCodec 硬解。
+    // 零拷贝、硬件解码、自带进度条/拖动/倍速，是四路里最快、占用最低、画质最好的。
+    private static final String[] CHAIN = {"exo-sv", "exo", "vlc-sw", "vlc-hw"};
 
     private File file;
     private String diagBase = "";
@@ -94,10 +96,12 @@ public class PlayerActivity extends AppCompatActivity {
     private LinearLayout bar;
     private String currentMode = "";
 
-    // 全屏「画面兜底」层：普通 ImageView，Bitmap 由抓帧循环持续写入
+    // 全屏「画面兜底」层：普通 ImageView，Bitmap 由抓帧循环持续写入。
+    // 默认关闭——Exo表层(SurfaceView)已确认可正常显示，兜底只是应急开关，
+    // 关掉可以零额外 CPU/GPU 开销、画质与流畅度最好。
     private ImageView fullFrame;
     private Bitmap frameBitmap;
-    private boolean frameOverlay = true;   // 默认开，装上就能看到画面
+    private boolean frameOverlay = false;
     private boolean grabbing = false;
     private Runnable grabber;
     private static final int FW = 540, FH = 960;   // 竖屏 9:16，1/2 分辨率够用且省带宽
@@ -127,7 +131,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         file = new File(path);
         trackInfo = inspectTracks(file);
-        playMode("vlc-sw");
+        playMode("exo-sv");
     }
 
     // ---------------------------------------------------------------- UI
@@ -143,8 +147,8 @@ public class PlayerActivity extends AppCompatActivity {
         diag.setTextColor(Color.parseColor("#FFCC00"));
         diag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         diag.setTypeface(android.graphics.Typeface.MONOSPACE);
-        // 默认就显示足够多的行，避免关键诊断（轨道/采样）被折叠掉
-        diag.setMaxLines(14);
+        // 默认只显示 3 行关键信息（模式/画面/文件），把屏幕尽量留给视频；点一下展开全部诊断
+        diag.setMaxLines(3);
         int pad = dp(6);
         diag.setPadding(pad, pad, pad, pad);
         diag.setOnClickListener(v -> {
@@ -174,9 +178,10 @@ public class PlayerActivity extends AppCompatActivity {
         stage.addView(fullFrame, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 解码结果小窗：普通 View，截图一定能拍到，用来当"解码是否成功"的物证
+        // 解码结果小窗：调试用，默认隐藏（问题已定位，不再干扰观看）
         thumb = new ImageView(this);
-        thumb.setBackgroundColor(Color.RED);
+        thumb.setBackgroundColor(Color.TRANSPARENT);
+        thumb.setVisibility(View.GONE);
         thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
         FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(90), dp(160),
                 Gravity.TOP | Gravity.RIGHT);
@@ -202,10 +207,10 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void buildButtons() {
         bar.removeAllViews();
+        addButton("Exo表层", "exo-sv");   // 默认：硬解 + SurfaceView + 自带进度条
+        addButton("Exo纹理", "exo");
         addButton("软解", "vlc-sw");
         addButton("硬解", "vlc-hw");
-        addButton("Exo纹理", "exo");
-        addButton("Exo表层", "exo-sv");
         addButton("系统", "sys");
         addButton("画面兜底:" + (frameOverlay ? "开" : "关"), "__overlay");
         addButton("重播", "__replay");
@@ -247,7 +252,7 @@ public class PlayerActivity extends AppCompatActivity {
                 + (trackInfo.isEmpty() ? "" : ("\n" + trackInfo))
                 + (diagBase.isEmpty() ? "" : ("\n" + diagBase));
         diag.setText(text);
-        diag.setMaxLines(diagExpanded ? Integer.MAX_VALUE : 14);
+        diag.setMaxLines(diagExpanded ? Integer.MAX_VALUE : 3);
         int h = diagExpanded
                 ? (int) (getResources().getDisplayMetrics().heightPixels * 0.45f)
                 : LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -341,7 +346,7 @@ public class PlayerActivity extends AppCompatActivity {
         releasePlayers();
         videoHost.removeAllViews();
         thumb.setImageBitmap(null);
-        thumb.setBackgroundColor(Color.RED);
+        thumb.setVisibility(View.GONE);
         state = "开始播放…";
         render();
 
@@ -458,6 +463,7 @@ public class PlayerActivity extends AppCompatActivity {
         int avg = n > 0 ? (int) (sum / n) : 0;
         thumb.setBackgroundColor(Color.TRANSPARENT);
         thumb.setImageBitmap(bmp);
+        thumb.setVisibility(View.VISIBLE);
         probe = "采样[" + source + "] " + n + "px 亮度avg=" + avg + " max=" + max
                 + (max < 8 ? " → 解出来就是黑的" : " → 已解出画面(见右上小窗)");
         render();
@@ -586,8 +592,6 @@ public class PlayerActivity extends AppCompatActivity {
             state = software ? "libVLC 软解启动中…（ffmpeg）" : "libVLC 硬解启动中…";
             render();
             watchFirstFrame(currentMode);
-            probeFrame(currentMode, 2500);
-            probeFrame(currentMode, 6000);
         } catch (Throwable t) {
             String msg = t.getMessage() == null ? "" : t.getMessage();
             failWith("libVLC 初始化异常 " + t.getClass().getSimpleName() + " " + msg);
@@ -673,8 +677,6 @@ public class PlayerActivity extends AppCompatActivity {
             state = texture ? "ExoPlayer(TextureView) 启动中…" : "ExoPlayer(SurfaceView) 启动中…";
             render();
             watchFirstFrame(currentMode);
-            probeFrame(currentMode, 2500);
-            probeFrame(currentMode, 6000);
         } catch (Throwable t) {
             String msg = t.getMessage() == null ? "" : t.getMessage();
             failWith("Exo 初始化异常 " + t.getClass().getSimpleName() + " " + msg);

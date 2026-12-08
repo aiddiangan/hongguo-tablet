@@ -52,14 +52,16 @@ export default function Player({ session, onBack }) {
         // SurfaceView 图层，可能盖住原生播放页的画面区域（表现为"有声音没画面"）。
         const v = videoRef.current;
         if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* ignore */ } }
-        // WebView 的 <video> 大多不支持 HEVC 硬解；交给内置播放页（原生解码）
-        const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`, diag);
+        // WebView 的 <video> 大多不支持 HEVC 硬解；交给内置播放页（ExoPlayer 硬解）
+        // 写文件阶段也会回调进度，避免卡在 100% 一直转圈
+        const res = await openInSystemPlayer(bytes, `第${idx}集.mp4`, diag, (p) => setProgress(p));
         setStatus('');
         if (res && res.size != null && Math.abs(Number(res.size) - bytes.length) > 1024) {
           setOpenNote(`文件写入不完整（${res.size}/${bytes.length} 字节），请重试`);
         } else {
           const bad = res?.badChunk != null && res.badChunk >= 0 ? ` · 第${res.badChunk}块损坏` : '';
-          setOpenNote('正在内置播放器中播放这一集' + bad + '；若黑屏，点底部「硬解」「Exo」切换解码');
+          const secs = res?.ms != null ? (res.ms / 1000).toFixed(1) : '?';
+          setOpenNote(`正在内置播放器中播放这一集（准备 ${secs}s）` + bad);
         }
         setSystemOpened(true);
         return;

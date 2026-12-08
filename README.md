@@ -128,3 +128,28 @@ View，包括 VLC / ExoPlayer 创建的 `SurfaceView` 和 PlayerView 的 shutter
 
 播放页底部「画面兜底:开/关」可切换：开启时必定有画面（分辨率/帧率略低于原生），
 关闭后走修复后的原生 Surface（画质与流畅度最好）。首次验证建议两个状态都试一下。
+
+## 默认播放器：Exo表层（ExoPlayer + SurfaceView）
+
+真机四路对比结论（小米平板 7，HEVC Main 1080x1920 30fps）：
+
+| 模式 | 解码 | 画质/流畅度 | 资源占用 | 进度条 |
+| --- | --- | --- | --- | --- |
+| **Exo表层（默认）** | MediaCodec 硬解（`c2.qti.hevc.decoder`） | 原生 1080p/30fps，零拷贝 | 最低，硬件解码器直出 Surface | 有（拖动/倍速/暂停） |
+| Exo纹理 | 同上，但走 TextureView | 多一次 GPU 纹理上传，略逊 | 略高 | 有 |
+| 软解（libVLC） | ffmpeg 软件解码 | 可用但依赖 CPU | 最高，1080p 软解持续占 CPU | 无 |
+| 硬解（libVLC） | 硬解，但多一层封装 | 可用 | 中 | 无 |
+
+因此默认档位改为 `exo-sv`，降级链 `exo-sv → exo → vlc-sw → vlc-hw`，
+「画面兜底」默认关闭（不需要额外抓帧开销）。诊断面板默认折叠为 3 行，点一下展开。
+
+## 打开速度
+
+原来写文件每 32KB 跨 Capacitor 桥接往返一次并 flush 磁盘，8.1MB 要 **249 次**，
+是"正在解密视频转圈很久"的主因。现在：
+
+- 每块 128KB（63 次往返，约 4 倍提速），base64 用 8KB 子块 `fromCharCode.apply`
+- 原生侧改 `BufferedOutputStream(64KB)`，不再每块 flush
+- 写文件阶段也会回报进度百分比；诊断里新增下载/解密耗时（ms）
+
+APK 只保留 `arm64-v8a`（去掉 armv7 的 libVLC），体积约减少 12MB。

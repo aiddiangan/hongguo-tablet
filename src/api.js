@@ -158,6 +158,7 @@ export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
   // 视频 CDN 允许 CORS（ACAO:*），用 WebView 原生 fetch 直接拿 ArrayBuffer，
   // 完全绕开 CapacitorHttp base64 桥接——那会把 8MB 视频静默截断。
   const baseHeaders = playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {};
+  const tDl = Date.now();
   const res = await axios.get(playInfo.url, {
     responseType: 'arraybuffer', timeout: 180000,
     headers: baseHeaders,
@@ -172,7 +173,9 @@ export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
     diag.pre = buf.length;
     diag.status = 'webfetch';
     diag.parts = 1;
+    diag.msDl = Date.now() - tDl;
   }
+  const tDec = Date.now();
   if (playInfo.keyBuffer) {
     const Buffer = globalThis.Buffer;
     const data = Buffer.from(buf);
@@ -182,6 +185,7 @@ export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
   if (diag) {
     diag.post = buf.length;
     diag.boxes = inspectMp4Boxes(buf);
+    diag.msDec = Date.now() - tDec;
   }
   return buf;
 }

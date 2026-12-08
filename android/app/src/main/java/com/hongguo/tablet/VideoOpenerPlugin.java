@@ -9,13 +9,15 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 
 @CapacitorPlugin(name = "VideoOpener")
 public class VideoOpenerPlugin extends Plugin {
     private File currentFile = null;
-    private FileOutputStream currentOut = null;
+    private OutputStream currentOut = null;
     private String diagText = "";
 
     @PluginMethod
@@ -29,7 +31,8 @@ public class VideoOpenerPlugin extends Plugin {
             if (!safeName.endsWith(".mp4")) safeName += ".mp4";
             if (currentOut != null) { try { currentOut.close(); } catch (Exception ignore) {} }
             currentFile = new File(dir, safeName);
-            currentOut = new FileOutputStream(currentFile);
+            // 64KB 缓冲：原来每 32KB 块都 flush 一次，8MB 要 249 次磁盘同步，是打开慢的主因之一
+            currentOut = new BufferedOutputStream(new FileOutputStream(currentFile), 64 * 1024);
             call.resolve();
         } catch (Exception e) {
             call.reject("prepare failed: " + e.getMessage());
@@ -45,8 +48,7 @@ public class VideoOpenerPlugin extends Plugin {
         }
         try {
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            currentOut.write(bytes);
-            currentOut.flush();
+            currentOut.write(bytes);   // 不 flush：交给 BufferedOutputStream，close 时统一落盘
             long sum = 0;
             for (byte x : bytes) sum += (x & 0xff);
             com.getcapacitor.JSObject r = new com.getcapacitor.JSObject();

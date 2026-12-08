@@ -23,10 +23,10 @@ android {
         }
     }
 
-    // 只保留真机常见的两种 ABI，避免 libVLC 把 x86 也打进来导致 APK 过大
+    // 只保留 arm64-v8a：小米平板等现代设备都是 arm64，去掉 armv7 的 libVLC 可省约 12MB
     defaultConfig {
         ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+            abiFilters 'arm64-v8a'
         }
     }
 
