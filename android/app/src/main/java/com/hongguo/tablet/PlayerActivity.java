@@ -1,6 +1,7 @@
 package com.hongguo.tablet;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -11,7 +12,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -54,17 +57,20 @@ public class PlayerActivity extends AppCompatActivity {
 
     private static final int TIP_MS = 2600;
     private static final int PICK_TIMEOUT_MS = 25000;
+    private static final int COLS = 5;          // 选集抽屉每行格子数
 
     private ExoPlayer player;
     private PlayerView playerView;
     private FrameLayout root;
     private FrameLayout videoBox;
+    private View scrim;                 // 抽屉打开时铺满左侧的空透明层，点一下就收起抽屉
     private LinearLayout topBar;
     private LinearLayout drawer;
     private GridLayout grid;
     private TextView drawerTitle;
     private TextView epButtonFallback;
     private TextView tip;
+    private GestureDetector gestureDetector;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private File file;
@@ -146,6 +152,30 @@ public class PlayerActivity extends AppCompatActivity {
         playerView.setShowRewindButton(false);
         playerView.setShowFastForwardButton(false);
         videoBox.addView(playerView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 双击屏幕暂停 / 再双击继续。手势只"旁听"，不消费事件，
+        // 所以单击呼出控制器、进度条拖动、按钮点击都不受影响。
+        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (drawerOpened) return false;
+                togglePlayPause();
+                return true;
+            }
+        });
+        playerView.setOnTouchListener((v, ev) -> {
+            if (gestureDetector != null && !drawerOpened) gestureDetector.onTouchEvent(ev);
+            return false;   // 不消费：事件继续交给 PlayerView 自己处理
+        });
+
+        // 抽屉打开时的遮罩：铺满整屏（在抽屉下层），点左侧任意非抽屉位置就收起抽屉
+        scrim = new View(this);
+        scrim.setBackgroundColor(Color.TRANSPARENT);
+        scrim.setClickable(true);
+        scrim.setVisibility(View.GONE);
+        scrim.setOnClickListener(v -> closeDrawer());
+        root.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildTopBar();
@@ -261,6 +291,9 @@ public class PlayerActivity extends AppCompatActivity {
         bg.setCornerRadius(dp(22));
         drawer.setBackground(bg);
         drawer.setVisibility(View.GONE);
+        // 抽屉自身吞掉点击：点抽屉里的空白（格子间隙、头部留白）不应该把抽屉关掉
+        drawer.setClickable(true);
+        drawer.setOnClickListener(v -> { });
 
         // 头部：左侧 ✕，中间标题
         FrameLayout header = new FrameLayout(this);
@@ -288,8 +321,8 @@ public class PlayerActivity extends AppCompatActivity {
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         grid = new GridLayout(this);
-        grid.setColumnCount(4);
-        grid.setPadding(dp(12), dp(4), dp(12), dp(24));
+        grid.setColumnCount(COLS);
+        grid.setPadding(dp(10), dp(4), dp(10), dp(22));
         scroll.addView(grid, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         drawer.addView(scroll, new LinearLayout.LayoutParams(
@@ -301,13 +334,13 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(drawer, lp);
     }
 
-    /** 按抽屉宽度算格子尺寸，铺 4 列 */
+    /** 按抽屉宽度算格子尺寸，铺满 COLS 列 */
     private void fillGrid(int drawerWidth) {
         grid.removeAllViews();
         if (episodes.isEmpty()) return;
-        int gap = dp(10);
-        int contentW = drawerWidth - dp(24);              // 左右 padding
-        int itemW = (contentW - 3 * gap) / 4;
+        int gap = dp(8);
+        int contentW = drawerWidth - dp(20);              // 左右 padding
+        int itemW = (contentW - (COLS - 1) * gap) / COLS;
         if (itemW <= 0) return;
 
         for (int i = 0; i < episodes.size(); i++) {
@@ -319,26 +352,26 @@ public class PlayerActivity extends AppCompatActivity {
             cell.setGravity(Gravity.CENTER);
             GradientDrawable cbg = new GradientDrawable();
             cbg.setColor(cur ? 0xFFB0512B : 0xFF303034);
-            cbg.setCornerRadius(dp(12));
+            cbg.setCornerRadius(dp(10));
             cell.setBackground(cbg);
             cell.setClickable(true);
             cell.setOnClickListener(v -> onPickEpisode(idx));
 
             if (cur) {
                 BarsView bars = new BarsView(this);
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(16), dp(10));
-                blp.bottomMargin = dp(3);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(14), dp(9));
+                blp.bottomMargin = dp(2);
                 cell.addView(bars, blp);
             }
             TextView num = new TextView(this);
             num.setText(String.valueOf(idx));
             num.setTextColor(cur ? Color.WHITE : 0xFFDDDDDD);
-            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             num.setGravity(Gravity.CENTER);
             cell.addView(num);
 
             GridLayout.LayoutParams glp = new GridLayout.LayoutParams(
-                    GridLayout.spec(i / 4), GridLayout.spec(i % 4));
+                    GridLayout.spec(i / COLS), GridLayout.spec(i % COLS));
             glp.width = itemW;
             glp.height = itemW;
             glp.setMargins(gap / 2, gap / 2, gap / 2, gap / 2);
@@ -354,8 +387,10 @@ public class PlayerActivity extends AppCompatActivity {
         picking = false;
         if (playerView != null) playerView.hideController();
         topBar.setVisibility(View.GONE);
+        if (epButtonFallback != null) epButtonFallback.setVisibility(View.GONE);
 
         applyDrawerGeometry();
+        scrim.setVisibility(View.VISIBLE);
         drawer.setVisibility(View.VISIBLE);
         drawer.setTranslationX(drawerWidth());
         drawer.animate().translationX(0).setDuration(220).start();
@@ -384,6 +419,7 @@ public class PlayerActivity extends AppCompatActivity {
         picking = false;
         drawerTitle.setText("选集");
         handler.removeCallbacks(pickTimeout);
+        scrim.setVisibility(View.GONE);
         drawer.animate().translationX(drawerWidth()).setDuration(200)
                 .withEndAction(() -> drawer.setVisibility(View.GONE)).start();
 
@@ -457,21 +493,119 @@ public class PlayerActivity extends AppCompatActivity {
         player.setPlayWhenReady(true);
         player.prepare();
         showTip(index > 0 ? ("第 " + index + " 集") : "", true);
+        startEndWatch();
     }
 
-    /** 播完：通知 JS 准备下一集（JS 会起新的播放页，本页随之结束） */
+    /** 双击：暂停 / 继续 */
+    private void togglePlayPause() {
+        if (player == null || ended) return;
+        if (player.getPlayWhenReady()) {
+            player.pause();
+            showTip("已暂停 · 双击继续", false);
+        } else {
+            hideTip();
+            player.play();
+        }
+    }
+
+    // ------------------------------------------------- 播完检测（看门狗）
+
+    private long lastPos = -1;
+    private int stallCount = 0;
+
+    /** ExoPlayer 偶尔会在文件末尾停在 READY 而进不了 STATE_ENDED（末尾几百毫秒读不到
+     *  数据时就会这样），那样就永远不会自动连播——"偶尔播完不接下一集"就是这个。
+     *  这里每 400ms 巡检：STATE_ENDED、或已到结尾且 1 秒没有推进，都判定播放结束。
+     *  之后拖动进度条到末尾之所以又能接下一集，是因为 seek 会重新触发一次状态变化。 */
+    private final Runnable endWatch = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null || ended) return;
+            long dur = player.getDuration();
+            long pos = player.getCurrentPosition();
+            int state = player.getPlaybackState();
+
+            boolean done = state == Player.STATE_ENDED;
+            if (!done && dur > 0 && player.getPlayWhenReady() && pos >= dur - 500) {
+                if (pos == lastPos && !player.isPlaying()) stallCount++;
+                else stallCount = 0;
+                if (stallCount >= 2) done = true;
+            } else if (!done) {
+                stallCount = 0;
+            }
+            lastPos = pos;
+
+            if (done) { onEnded(); return; }
+            handler.postDelayed(this, 400);
+        }
+    };
+
+    private void startEndWatch() {
+        handler.removeCallbacks(endWatch);
+        lastPos = -1;
+        stallCount = 0;
+        handler.postDelayed(endWatch, 600);
+    }
+
+    /** 数组顺序上的下一集 vid_index；没有下一集返回 0 */
+    private int nextIndex() {
+        int pos = episodes.indexOf(index);
+        if (pos >= 0) return pos + 1 < episodes.size() ? episodes.get(pos + 1) : 0;
+        return (total > 0 && index < total) ? index + 1 : 0;
+    }
+
+    /** 播完：优先用「已经预下载好的下一集」直接切（纯原生，完全不依赖 JS 是否响应） */
     private void onEnded() {
         if (ended) return;
         ended = true;
-        int pos = episodes.indexOf(index);
-        boolean last = pos >= 0 ? pos + 1 >= episodes.size() : (total > 0 && index >= total);
-        if (last) {
+        handler.removeCallbacks(endWatch);
+        handler.removeCallbacks(endedRetry);
+
+        int next = nextIndex();
+        if (next <= 0) {
             showTip("已经是最后一集", false);
             playerView.setOnClickListener(v -> finish());
             return;
         }
+
+        String armed = VideoOpenerPlugin.takeArmed(next);
+        if (armed != null) {
+            showTip("正在播放第 " + next + " 集…", false);
+            launchNext(next, armed);
+            return;
+        }
+
+        // 没预下载好就退回 JS：由 JS 下载、解密、写文件后再起新的播放页
         showTip("正在播放下一集…", false);
         VideoOpenerPlugin.notifyEnded(index);
+        // 兜底：如果 JS 那边迟迟没有起新页面（事件丢失、下载失败），至少给一个可点的重试
+        handler.removeCallbacks(endedRetry);
+        handler.postDelayed(endedRetry, 20000);
+    }
+
+    private final Runnable endedRetry = () -> {
+        if (!ended || isFinishing() || sTop != this || playerView == null) return;
+        showTip("下一集准备超时，点一下屏幕重试", false);
+        playerView.setOnClickListener(v -> {
+            playerView.setOnClickListener(null);
+            ended = false;
+            onEnded();
+        });
+    };
+
+    private void launchNext(int next, String path) {
+        Intent intent = new Intent(this, PlayerActivity.class);
+        intent.putExtra("path", path);
+        intent.putExtra("index", next);
+        intent.putExtra("total", episodes.isEmpty() ? total : episodes.size());
+        JSONArray arr = new JSONArray();
+        for (Integer e : episodes) arr.put(e);
+        intent.putExtra("episodes", arr.toString());
+        intent.putExtra("title", seriesTitle);
+        startActivity(intent);
+        // 让 JS 同步到正在播的集数，并继续预下载再下一集
+        VideoOpenerPlugin.notifyPlaying(next);
+        finish();
     }
 
     private void showTip(String text, boolean fadeOut) {

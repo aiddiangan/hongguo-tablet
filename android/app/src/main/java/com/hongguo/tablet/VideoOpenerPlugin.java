@@ -27,6 +27,10 @@ public class VideoOpenerPlugin extends Plugin {
     /** 播放页播完时通过它回调 JS（自动连播）。 */
     private static VideoOpenerPlugin instance;
 
+    /** 「下一集已就绪」：JS 预下载完成后存这里，播放页播完可以完全不经过 JS 直接切。 */
+    private static int armedIndex = 0;
+    private static String armedPath = null;
+
     private File currentFile = null;
     private OutputStream currentOut = null;
     private String diagText = "";
@@ -45,6 +49,41 @@ public class VideoOpenerPlugin extends Plugin {
             o.put("index", finishedIndex);
             p.notifyListeners("ended", o);
         });
+    }
+
+    /** 通知 JS「现在实际在播第几集」：原生直接切下一集后用它同步界面与预下载 */
+    static void notifyPlaying(final int playingIndex) {
+        final VideoOpenerPlugin p = instance;
+        if (p == null || p.getActivity() == null) return;
+        p.getActivity().runOnUiThread(() -> {
+            JSObject o = new JSObject();
+            o.put("index", playingIndex);
+            p.notifyListeners("playing", o);
+        });
+    }
+
+    /** JS 预下载完下一集后调用：登记「这集已经写好，播完直接切」 */
+    @PluginMethod
+    public void armNext(PluginCall call) {
+        int idx = call.getInt("index", 0);
+        String path = call.getString("path", "");
+        synchronized (VideoOpenerPlugin.class) {
+            armedIndex = idx;
+            armedPath = (path == null || path.isEmpty()) ? null : path;
+        }
+        call.resolve();
+    }
+
+    /** 取出与 index 匹配且文件仍然存在的「已就绪」路径，取走即清空 */
+    static String takeArmed(int idx) {
+        synchronized (VideoOpenerPlugin.class) {
+            if (armedPath == null || armedIndex != idx) return null;
+            File f = new File(armedPath);
+            String p = (f.exists() && f.length() > 0) ? armedPath : null;
+            armedPath = null;
+            armedIndex = 0;
+            return p;
+        }
     }
 
     /** 由 PlayerActivity 的选集抽屉调用：请求 JS 准备指定的一集 */

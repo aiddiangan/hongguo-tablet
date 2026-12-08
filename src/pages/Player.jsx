@@ -1,8 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
 import {
-  openInSystemPlayer, playFile, saveToCache, onEnded, onPick, ABORT_JOB,
+  openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, ABORT_JOB,
 } from '../video-opener.js';
+
+/** 按数组顺序取 idx 的下一集 vid_index（vid_index 不一定连续），没有则返回 0 */
+function nextOf(idx, list) {
+  const arr = list || [];
+  const pos = arr.findIndex(e => Number(e.vid_index) === Number(idx));
+  return pos >= 0 && pos + 1 < arr.length ? Number(arr[pos + 1].vid_index) : 0;
+}
 
 /** 每一步都给硬超时：任何一环卡住都要能落到"重试"，而不是无限转圈 */
 function withTimeout(promise, ms, msg) {
@@ -108,7 +115,7 @@ export default function Player({ session, onBack }) {
             setStatus('');
             setOpenNote('正在内置播放器中播放这一集');
             setSystemOpened(true);
-            if (prefetchRef.current) prefetchRef.current(idx + 1);
+            if (prefetchRef.current) prefetchRef.current(nextOf(idx, episodes));
             return;
           }
         } catch (_) {
@@ -165,7 +172,7 @@ export default function Player({ session, onBack }) {
           setOpenNote(`正在内置播放器中播放这一集（准备 ${secs}s）` + bad);
         }
         setSystemOpened(true);
-        if (prefetchRef.current) prefetchRef.current(idx + 1);   // 边看边备好下一集
+        if (prefetchRef.current) prefetchRef.current(nextOf(idx, episodes));   // 边看边备好下一集
         return;
       }
       const blob = new Blob([bytes], { type: 'video/mp4' });
@@ -220,6 +227,8 @@ export default function Player({ session, onBack }) {
       const written = await saveToCache(bytes, `第${idx}集.mp4`, null, null, alive);
       if (!alive() || !written || !written.path) return;
       fileCacheRef.current.set(Number(idx), { path: written.path });
+      // 告诉原生「这一集已就绪」：播完可以直接切过来，不用再等 WebView 响应事件
+      armNext(Number(idx), written.path);
     } catch (_) {
       // 预下载失败不影响正常播放：真要看这集时会走完整流程
     } finally {
@@ -268,6 +277,20 @@ export default function Player({ session, onBack }) {
       handle = onPick((ev) => {
         const picked = Number(ev && ev.index) || 0;
         if (picked > 0) playRef.current(picked);
+      });
+    } catch (_) { /* 非原生环境忽略 */ }
+    return () => { if (handle && handle.remove) handle.remove(); };
+  }, []);
+
+  // 播放页自己连播到下一集了（用预下载好的文件直切）→ 同步界面，并接着预下载再下一集
+  useEffect(() => {
+    let handle = null;
+    try {
+      handle = onPlaying((ev) => {
+        const playing = Number(ev && ev.index) || 0;
+        if (playing <= 0) return;
+        setCurrent(playing);
+        if (prefetchRef.current) prefetchRef.current(nextOf(playing, epsRef.current));
       });
     } catch (_) { /* 非原生环境忽略 */ }
     return () => { if (handle && handle.remove) handle.remove(); };

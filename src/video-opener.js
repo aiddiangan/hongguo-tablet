@@ -11,6 +11,7 @@ const VideoOpener = registerPlugin('VideoOpener', {
     commit: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     finish: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     play: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
+    armNext: async () => {},
   },
 });
 
@@ -127,4 +128,18 @@ export function onEnded(cb) {
 /** 订阅"用户在内置播放页的选集抽屉里点了某一集"事件 */
 export function onPick(cb) {
   return VideoOpener.addListener('pick', cb);
+}
+
+/** 订阅"播放页已经切到第 N 集"（原生直接连播后通知，用来同步界面与预下载） */
+export function onPlaying(cb) {
+  return VideoOpener.addListener('playing', cb);
+}
+
+/** 告诉原生播放页「这一集已经预下载好，播完直接切，不用再问 JS」。
+ *  这是自动连播最可靠的一条路：完全不依赖 WebView 是否及时响应事件。 */
+export async function armNext(index, path) {
+  if (!index || !path) return;
+  try {
+    await withTimeout(VideoOpener.armNext({ index: Number(index), path }), 4000, 'armNext 超时');
+  } catch (_) { /* 失败不影响主流程：播完会退回 JS 准备 */ }
 }
