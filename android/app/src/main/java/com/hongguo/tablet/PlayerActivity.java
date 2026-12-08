@@ -45,8 +45,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         File file = new File(path);
         StringBuilder info = new StringBuilder();
-        String diag = getIntent().getStringExtra("diag");
-        if (diag != null && !diag.isEmpty()) info.append(diag).append("\n");
+        String diagExtra = getIntent().getStringExtra("diag");
+        if (diagExtra != null && !diagExtra.isEmpty()) info.append(diagExtra).append("\n");
         int badChunk = getIntent().getIntExtra("badChunk", -1);
         if (badChunk >= 0) info.append("写文件: 第").append(badChunk).append("块损坏\n");
         info.append("文件: ").append(file.getName()).append("\n");
