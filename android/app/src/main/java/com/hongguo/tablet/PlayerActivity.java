@@ -13,13 +13,17 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -47,20 +51,24 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 内置播放页。
+ * 内置播放页 + 全链路诊断。
  *
- * 背景：红果短剧片源基本是 HEVC。WebView 不支持 HEVC；系统/第三方播放器在部分平板
- * 上也解不出来（有的机型根本没有 HEVC 解码器，有的注册了却只输出黑帧、不报错）。
- * 所以我方自己内置解码器：
- *   vlc-sw  libVLC + ffmpeg 软解（默认，最稳，不依赖设备能力）
- *   vlc-hw  libVLC 走硬件解码（省电）
- *   exo     ExoPlayer（media3，带解码器回退）
- *   sys     交给外部系统播放器
- * 出错或 8 秒无画面会自动往下一个方案降级，用户也能手动切换，方便定位机型差异。
+ * 片源已用 ffprobe 验证：hvc1 / HEVC Main / 1080x1920 / yuv420p(8bit) / 30fps，
+ * 在 PC 上可完整解码，第 5 秒画面 YAVG=85（不是黑帧）。所以问题不在文件、
+ * 也不在解码能力（小米平板 7 完全支持），而在本 Activity 里画面图层如何显示。
+ *
+ * 本页提供多路 A/B：
+ *   vlc-sw   libVLC + ffmpeg 软解，SurfaceView
+ *   vlc-hw   libVLC 硬解，SurfaceView
+ *   exo      ExoPlayer，TextureView
+ *   exo-sv   ExoPlayer，SurfaceView
+ *   sys      外部播放器
+ * 每路都会在 2.5s / 6s 抓一帧，右上角小窗显示「实际解出来的画面」，
+ * 并打印亮度。小窗有画面而大画面黑 = 图层合成问题；小窗也黑 = 解码输出问题。
  */
 public class PlayerActivity extends AppCompatActivity {
 
-    private static final String[] CHAIN = {"vlc-sw", "vlc-hw", "exo"};
+    private static final String[] CHAIN = {"vlc-sw", "vlc-hw", "exo", "exo-sv"};
 
     private File file;
     private String diagBase = "";
@@ -74,6 +82,7 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean firstFrame = false;
 
     private FrameLayout videoHost;
+    private ImageView thumb;
     private LinearLayout bar;
     private String currentMode = "";
 
@@ -118,7 +127,8 @@ public class PlayerActivity extends AppCompatActivity {
         diag.setTextColor(Color.parseColor("#FFCC00"));
         diag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         diag.setTypeface(android.graphics.Typeface.MONOSPACE);
-        diag.setMaxLines(4);
+        // 默认就显示足够多的行，避免关键诊断（轨道/采样）被折叠掉
+        diag.setMaxLines(14);
         int pad = dp(6);
         diag.setPadding(pad, pad, pad, pad);
         diag.setOnClickListener(v -> {
@@ -130,10 +140,24 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(diagScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        FrameLayout stage = new FrameLayout(this);
         videoHost = new FrameLayout(this);
-        // 用可辨识的深蓝灰，而不是纯黑：如果这块颜色都看不见，说明整个容器被挡住了
+        // 深蓝灰：如果这块颜色都看不到，说明整个画面区被什么盖住了
         videoHost.setBackgroundColor(Color.parseColor("#1B2430"));
-        root.addView(videoHost, new LinearLayout.LayoutParams(
+        stage.addView(videoHost, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 解码结果小窗：普通 View，截图一定能拍到，用来当"解码是否成功"的物证
+        thumb = new ImageView(this);
+        thumb.setBackgroundColor(Color.RED);
+        thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(200), dp(112),
+                Gravity.TOP | Gravity.RIGHT);
+        tlp.topMargin = dp(8);
+        tlp.rightMargin = dp(8);
+        stage.addView(thumb, tlp);
+
+        root.addView(stage, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         HorizontalScrollView barScroll = new HorizontalScrollView(this);
@@ -153,7 +177,8 @@ public class PlayerActivity extends AppCompatActivity {
         bar.removeAllViews();
         addButton("软解", "vlc-sw");
         addButton("硬解", "vlc-hw");
-        addButton("Exo", "exo");
+        addButton("Exo纹理", "exo");
+        addButton("Exo表层", "exo-sv");
         addButton("系统", "sys");
         addButton("重播", "__replay");
     }
@@ -186,13 +211,13 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void render() {
         String text = state
+                + (probe.isEmpty() ? "" : ("\n" + probe))
                 + (currentMode.isEmpty() ? "" : ("\n模式: " + modeLabel(currentMode) + (firstFrame ? " · 已出画" : "")))
                 + (file == null ? "" : ("\n文件: " + file.length() + " B"))
                 + (trackInfo.isEmpty() ? "" : ("\n" + trackInfo))
-                + (probe.isEmpty() ? "" : ("\n" + probe))
                 + (diagBase.isEmpty() ? "" : ("\n" + diagBase));
         diag.setText(text);
-        diag.setMaxLines(diagExpanded ? Integer.MAX_VALUE : 4);
+        diag.setMaxLines(diagExpanded ? Integer.MAX_VALUE : 14);
         int h = diagExpanded
                 ? (int) (getResources().getDisplayMetrics().heightPixels * 0.45f)
                 : LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -206,7 +231,8 @@ public class PlayerActivity extends AppCompatActivity {
     private String modeLabel(String mode) {
         if ("vlc-sw".equals(mode)) return "libVLC 软解";
         if ("vlc-hw".equals(mode)) return "libVLC 硬解";
-        if ("exo".equals(mode)) return "ExoPlayer";
+        if ("exo".equals(mode)) return "ExoPlayer/TextureView";
+        if ("exo-sv".equals(mode)) return "ExoPlayer/SurfaceView";
         if ("sys".equals(mode)) return "系统播放器";
         return mode;
     }
@@ -227,6 +253,9 @@ public class PlayerActivity extends AppCompatActivity {
                     int h = fmt.containsKey(MediaFormat.KEY_HEIGHT) ? fmt.getInteger(MediaFormat.KEY_HEIGHT) : 0;
                     sb.append(' ').append(w).append('x').append(h);
                     try {
+                        if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            sb.append(" fps=").append(fmt.getInteger(MediaFormat.KEY_FRAME_RATE));
+                        }
                         if (fmt.containsKey("profile")) sb.append(" p=").append(fmt.getInteger("profile"));
                         if (fmt.containsKey("level")) sb.append(" l=").append(fmt.getInteger("level"));
                     } catch (Throwable ignore) {
@@ -280,6 +309,8 @@ public class PlayerActivity extends AppCompatActivity {
         probe = "";
         releasePlayers();
         videoHost.removeAllViews();
+        thumb.setImageBitmap(null);
+        thumb.setBackgroundColor(Color.RED);
         state = "开始播放…";
         render();
 
@@ -288,7 +319,11 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         if ("exo".equals(mode)) {
-            startExo();
+            startExo(true);
+            return;
+        }
+        if ("exo-sv".equals(mode)) {
+            startExo(false);
             return;
         }
         startVlc("vlc-sw".equals(mode));
@@ -315,7 +350,7 @@ public class PlayerActivity extends AppCompatActivity {
         handler.postDelayed(() -> {
             if (!tag.equals(currentMode) || firstFrame) return;
             String next = nextMode(currentMode);
-            state = "8 秒没有画面，" + (next == null ? "试试点『系统』" : ("自动切到 " + modeLabel(next)));
+            state = "8 秒没有首帧，" + (next == null ? "试试点『系统』" : ("自动切到 " + modeLabel(next)));
             render();
             if (next != null) playMode(next);
         }, 8000);
@@ -323,61 +358,86 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------- 画面采样
 
-    /** 直接从 TextureView 抓一帧，算亮度。用来区分：
-     *  A. 解出来就是黑的（内容/HDR 问题）—— avg≈0
-     *  B. 解出来了但没显示（合成/图层问题）—— avg 明显 > 0 却看不到 */
-    private void probeFrame(final String tag) {
+    /** 从 TextureView / SurfaceView 抓一帧显示在右上角小窗，并计算亮度。
+     *  小窗是普通 View，截图一定能拍到，是"解码到底有没有出图"的物证。 */
+    private void probeFrame(final String tag, int delayMs) {
         handler.postDelayed(() -> {
             if (!tag.equals(currentMode)) return;
-            TextureView tv = findTextureView(videoHost);
-            if (tv == null) {
-                probe = "采样: 没有 TextureView（还在用 SurfaceView?）";
+            View v = findVideoView(videoHost);
+            if (v == null) {
+                probe = "采样: 未找到视频 View";
                 render();
                 return;
             }
-            if (!tv.isAvailable()) {
-                probe = "采样: TextureView 未就绪";
-                render();
-                return;
-            }
-            try {
-                Bitmap bmp = tv.getBitmap(80, 45);
-                if (bmp == null) {
-                    probe = "采样: getBitmap 返回 null";
+            if (v instanceof TextureView) {
+                TextureView tv = (TextureView) v;
+                if (!tv.isAvailable()) {
+                    probe = "采样: TextureView 未就绪";
                     render();
                     return;
                 }
-                long sum = 0;
-                int max = 0;
-                int n = 0;
-                for (int y = 0; y < bmp.getHeight(); y += 2) {
-                    for (int x = 0; x < bmp.getWidth(); x += 2) {
-                        int c = bmp.getPixel(x, y);
-                        int v = (((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff)) / 3;
-                        sum += v;
-                        if (v > max) max = v;
-                        n++;
-                    }
+                try {
+                    showSample(tv.getBitmap(160, 90), "TextureView");
+                } catch (Throwable t) {
+                    probe = "采样失败(Texture): " + t.getClass().getSimpleName();
+                    render();
                 }
-                bmp.recycle();
-                int avg = n > 0 ? (int) (sum / n) : 0;
-                probe = "采样 " + n + "px 亮度avg=" + avg + " max=" + max
-                        + (max < 8 ? " → 解出来就是黑的" : " → 有画面内容");
-                render();
-            } catch (Throwable t) {
-                probe = "采样失败: " + t.getClass().getSimpleName();
+            } else if (v instanceof SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                SurfaceView sv = (SurfaceView) v;
+                final Bitmap bmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888);
+                try {
+                    PixelCopy.request(sv, bmp, result -> {
+                        if (!tag.equals(currentMode)) return;
+                        if (result == PixelCopy.SUCCESS) showSample(bmp, "SurfaceView");
+                        else {
+                            probe = "采样: PixelCopy 失败 code=" + result;
+                            render();
+                        }
+                    }, handler);
+                } catch (Throwable t) {
+                    probe = "采样失败(Surface): " + t.getClass().getSimpleName();
+                    render();
+                }
+            } else {
+                probe = "采样: 此 View 无法取帧 " + v.getClass().getSimpleName();
                 render();
             }
-        }, 2500);
+        }, delayMs);
     }
 
-    private TextureView findTextureView(View v) {
-        if (v instanceof TextureView) return (TextureView) v;
+    private void showSample(Bitmap bmp, String source) {
+        if (bmp == null) {
+            probe = "采样: " + source + " 返回 null";
+            render();
+            return;
+        }
+        long sum = 0;
+        int max = 0;
+        int n = 0;
+        for (int y = 0; y < bmp.getHeight(); y += 2) {
+            for (int x = 0; x < bmp.getWidth(); x += 2) {
+                int c = bmp.getPixel(x, y);
+                int v = (((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff)) / 3;
+                sum += v;
+                if (v > max) max = v;
+                n++;
+            }
+        }
+        int avg = n > 0 ? (int) (sum / n) : 0;
+        thumb.setBackgroundColor(Color.TRANSPARENT);
+        thumb.setImageBitmap(bmp);
+        probe = "采样[" + source + "] " + n + "px 亮度avg=" + avg + " max=" + max
+                + (max < 8 ? " → 解出来就是黑的" : " → 已解出画面(见右上小窗)");
+        render();
+    }
+
+    private View findVideoView(View v) {
+        if (v instanceof TextureView || v instanceof SurfaceView) return v;
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) v;
             for (int i = 0; i < g.getChildCount(); i++) {
-                TextureView t = findTextureView(g.getChildAt(i));
-                if (t != null) return t;
+                View found = findVideoView(g.getChildAt(i));
+                if (found != null) return found;
             }
         }
         return null;
@@ -399,30 +459,28 @@ public class PlayerActivity extends AppCompatActivity {
             VLCVideoLayout layout = new VLCVideoLayout(this);
             videoHost.addView(layout, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            // 末尾 true：使用 TextureView 而不是 SurfaceView（SurfaceView 在部分机型上
-            // 会出现“已解码但不显示、全黑”的合成问题）
-            vlcPlayer.attachViews(layout, null, false, true);
+            // 用 SurfaceView：本机型上 VLC 的 TextureView 路径会抛 InflateException
+            vlcPlayer.attachViews(layout, null, false, false);
 
             Media media = new Media(libVlc, Uri.fromFile(file));
-            // 关键：软解时不启用任何硬件解码，HEVC 全部交给 ffmpeg
             media.setHWDecoderEnabled(!software, !software);
             vlcPlayer.setMedia(media);
             media.release();
 
             final String tag = currentMode;
-            // 注意：libVLC 的事件来自 native 线程，Event 对象会被复用，
-            // 必须立刻取出 type，再 post 到主线程改 UI。
             vlcPlayer.setEventListener(event -> {
                 final int type = event.type;
                 handler.post(() -> handleVlcEvent(type, software, tag));
             });
             vlcPlayer.play();
-            state = software ? "libVLC 软解启动中…" : "libVLC 硬解启动中…";
+            state = software ? "libVLC 软解启动中…（ffmpeg）" : "libVLC 硬解启动中…";
             render();
             watchFirstFrame(currentMode);
-            probeFrame(currentMode);
+            probeFrame(currentMode, 2500);
+            probeFrame(currentMode, 6000);
         } catch (Throwable t) {
-            failWith("libVLC 初始化异常 " + t.getClass().getSimpleName());
+            String msg = t.getMessage() == null ? "" : t.getMessage();
+            failWith("libVLC 初始化异常 " + t.getClass().getSimpleName() + " " + msg);
         }
     }
 
@@ -434,7 +492,7 @@ public class PlayerActivity extends AppCompatActivity {
         } else if (type == MediaPlayer.Event.Vout) {
             if (!firstFrame) {
                 firstFrame = true;
-                state = "首帧已渲染 ✔ " + (software ? "软解" : "硬解");
+                state = "VLC 视频输出已创建 ✔ " + (software ? "软解" : "硬解");
                 render();
             }
         } else if (type == MediaPlayer.Event.EncounteredError) {
@@ -447,15 +505,21 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------- ExoPlayer
 
-    private void startExo() {
+    private void startExo(final boolean texture) {
         try {
             RenderersFactory renderersFactory = new DefaultRenderersFactory(this)
                     .setEnableDecoderFallback(true);
             exoPlayer = new ExoPlayer.Builder(this)
                     .setRenderersFactory(renderersFactory)
                     .build();
-            PlayerView playerView = (PlayerView) LayoutInflater.from(this)
-                    .inflate(R.layout.player_exo, videoHost, false);
+            PlayerView playerView;
+            if (texture) {
+                playerView = (PlayerView) LayoutInflater.from(this)
+                        .inflate(R.layout.player_exo, videoHost, false);
+            } else {
+                playerView = new PlayerView(this);
+                playerView.setUseController(true);
+            }
             videoHost.addView(playerView, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             playerView.setPlayer(exoPlayer);
@@ -492,10 +556,14 @@ public class PlayerActivity extends AppCompatActivity {
             });
             exoPlayer.prepare();
             exoPlayer.setPlayWhenReady(true);
+            state = texture ? "ExoPlayer(TextureView) 启动中…" : "ExoPlayer(SurfaceView) 启动中…";
+            render();
             watchFirstFrame(currentMode);
-            probeFrame(currentMode);
+            probeFrame(currentMode, 2500);
+            probeFrame(currentMode, 6000);
         } catch (Throwable t) {
-            failWith("Exo 初始化异常 " + t.getClass().getSimpleName());
+            String msg = t.getMessage() == null ? "" : t.getMessage();
+            failWith("Exo 初始化异常 " + t.getClass().getSimpleName() + " " + msg);
         }
     }
 
@@ -510,7 +578,6 @@ public class PlayerActivity extends AppCompatActivity {
             render();
             startActivity(Intent.createChooser(intent, "选择播放器"));
         } catch (Throwable t) {
-            // File URI 在 Android 7+ 会被 StrictMode 拦，改用 FileProvider
             try {
                 Uri uri = androidx.core.content.FileProvider.getUriForFile(this,
                         "com.hongguo.tablet.fileprovider", file);
