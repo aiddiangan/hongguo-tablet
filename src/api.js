@@ -156,7 +156,7 @@ function inspectMp4Boxes(buf) {
  *  必须用 Range 分段下载（每段 512KB → base64 ~680KB 安全），再拼接。 */
 export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
   const baseHeaders = playInfo.userAgent ? { 'User-Agent': playInfo.userAgent } : {};
-  const CHUNK = 512 * 1024;
+  const CHUNK = 256 * 1024;
   const parts = [];
   let total = 0, loaded = 0, lastStatus = 0, declaredCL = '?', rangeOk = false;
 
@@ -176,15 +176,16 @@ export async function fetchDecryptedBytes(playInfo, onProgress, diag) {
       if (m) total = Number(m[1]);
     }
     const part = new Uint8Array(res.data);
-    if (!part.length) break;
+    if (!part.length) break;                   // 空响应，停止避免死循环
     parts.push(part);
     loaded += part.length;
     if (lastStatus === 206) rangeOk = true;
     if (onProgress) onProgress({ loaded, total: total || loaded });
-    if (total > 0 && loaded >= total) break;   // 全部拿到
-    if (lastStatus !== 206) break;             // 服务器忽略 Range，已返回全量
-    if (part.length < CHUNK) break;            // 最后一段
-    if (parts.length > 200) break;             // 保险
+    // 唯一结束依据：服务端声明的总长度。每段即使短于 CHUNK 也可能是被截断，
+    // 必须从 loaded 位置续传下一段补齐，绝不能因「段长<CHUNK」提前 break。
+    if (total > 0 && loaded >= total) break;
+    if (lastStatus !== 206) break;             // 服务器忽略 Range，返回了全量
+    if (parts.length > 400) break;             // 保险
   }
 
   // 拼接所有分段
