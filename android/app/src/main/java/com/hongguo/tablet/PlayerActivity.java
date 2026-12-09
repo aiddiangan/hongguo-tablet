@@ -1143,10 +1143,12 @@ public class PlayerActivity extends AppCompatActivity {
         // 横屏却不允许 —— 这正是「竖屏没白条、横屏左侧一条白」的根因。
         // 改成 SHORT_EDGES：横竖屏都允许内容绘制到短边的挖孔区，
         // 配合 windowBackground=黑，把那条白彻底盖住。API 26+ 才支持。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= 27) {
             try {
-                getWindow().setLayoutInDisplayCutoutMode(
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+                int mode = android.view.WindowManager.LayoutParams.class
+                        .getField("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES").getInt(null);
+                getWindow().getClass().getMethod("setLayoutInDisplayCutoutMode", int.class)
+                        .invoke(getWindow(), mode);
             } catch (Throwable ignore) { }
         }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
