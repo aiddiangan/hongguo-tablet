@@ -1138,12 +1138,17 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void hideSystemBars() {
-        // 系统栏底色也强制设黑：横屏时系统栏挪到长边（navigationBar），
-        // 部分 ROM 上 hide() 会因手势/刘海策略留一条，黑底能保证不留白条。
-        try {
-            getWindow().setStatusBarColor(Color.BLACK);
-            getWindow().setNavigationBarColor(Color.BLACK);
-        } catch (Throwable ignore) { }
+        // 挖孔/刘海屏横屏时，挖孔挪到屏幕左侧。默认的 cutout 模式
+        // （LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT）在竖屏允许窗口绘制进挖孔区、
+        // 横屏却不允许 —— 这正是「竖屏没白条、横屏左侧一条白」的根因。
+        // 改成 SHORT_EDGES：横竖屏都允许内容绘制到短边的挖孔区，
+        // 配合 windowBackground=黑，把那条白彻底盖住。API 26+ 才支持。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getWindow().setLayoutInDisplayCutoutMode(
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+            } catch (Throwable ignore) { }
+        }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (c != null) {
@@ -1205,9 +1210,8 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        // 竖→横旋转后，系统栏会从顶部挪到长边并重新显示：立刻再隐藏一次，
-        // 同时把状态栏/导航栏底色按新方向设黑（横屏侧边白条的根因）。
-        // 延后一帧再补一次，覆盖部分 ROM 在旋转动画结束后重新发系统栏 insets。
+        // 竖→横旋转后挖孔从顶部挪到侧边，cutout 模式与系统栏 insets 都要按新方向
+        // 重新应用：立刻再隐藏一次，并延后一帧补一次，覆盖 ROM 旋转动画结束后的重发。
         hideSystemBars();
         handler.postDelayed(this::hideSystemBars, 300);
         // 旋转后抽屉与画面尺寸都要重算（不要 close+open，动画会互相取消）
