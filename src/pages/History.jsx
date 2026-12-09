@@ -58,14 +58,18 @@ export default function History({ onPlay, onGoBrowse }) {
       setOpening('');
     }
     const cur = Number(h.current) || 1;
+    // 分集列表可能已更新 / vid_index 不连续，校验一下：找不到就退回第一集，
+    // 否则 playEpisode 里 find 不到这一集会直接 return，表现为"点了没反应"。
+    const exists = episodes.some(e => Number(e.vid_index) === Number(cur));
+    const start = exists ? cur : (Number(episodes[0]?.vid_index) || 1);
     // 先按缓存的分集秒开续播；再后台刷新分集（追更剧用），不阻塞画面
-    onPlay(h.seriesId, episodes, cur, {
+    onPlay(h.seriesId, episodes, start, {
       cover: h.cover || '',
       title: h.title || '',
       badge: h.badge || '',
       episodeCount: total,
     });
-    recordHistory({ seriesId: h.seriesId, episodes, total, current: cur });
+    recordHistory({ seriesId: h.seriesId, episodes, total, current: start });
     // 4 秒后再刷新分集缓存（追更剧用），避开起播时的接口与下载，不阻塞画面
     setTimeout(() => {
       getEpisodes(h.seriesId).then(data => {

@@ -56,13 +56,17 @@ public class VideoOpenerPlugin extends Plugin {
         });
     }
 
-    /** 通知 JS「现在实际在播第几集」：原生直接切下一集后用它同步界面与预下载 */
-    static void notifyPlaying(final int playingIndex) {
+    /** 通知 JS「现在实际在播第几集」。
+     *  fromCreate=true：播放页刚创建时的权威集数同步，只更新界面与历史，
+     *  不要触发预下载（否则会和当前这一集的下载并发，正是"连点卡住"的老问题）。
+     *  fromCreate=false：自动连播换集事件，可以继续预下载再下一集。 */
+    static void notifyPlaying(final int playingIndex, final boolean fromCreate) {
         final VideoOpenerPlugin p = instance;
         if (p == null || p.getActivity() == null) return;
         p.getActivity().runOnUiThread(() -> {
             JSObject o = new JSObject();
             o.put("index", playingIndex);
+            o.put("fromCreate", fromCreate);
             p.notifyListeners("playing", o);
         });
     }

@@ -2,6 +2,7 @@ package com.hongguo.tablet;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -20,6 +21,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -30,7 +32,9 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -56,10 +60,15 @@ public class PlayerActivity extends AppCompatActivity {
     /** 当前最上层的播放页。自动连播时新页面会把旧页面结束掉，避免堆栈里堆一串播放页。 */
     private static PlayerActivity sTop;
 
+    /** 用户手动选的屏幕方向：0=按视频分辨率自动、1=横屏、2=竖屏。
+     *  连播换集时保持（每集都是新 Activity），退出播放页时清零。 */
+    private static int sUserOrientation = 0;
+
     private static final int TIP_MS = 1800;
     private static final int PICK_TIMEOUT_MS = 25000;
     private static final int COLS = 5;          // 选集抽屉每行格子数
     private static final int SEEK_BAR_W_DP = 190; // 快进/快退提示框内进度条宽度
+    private static final int LONG_PRESS_MS = 500; // 长按进入 3 倍速的阈值
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -87,6 +96,21 @@ public class PlayerActivity extends AppCompatActivity {
     private final Runnable hideSeekBox = () -> {
         if (!seeking && seekBox != null) seekBox.setVisibility(View.GONE);
     };
+
+    // ---- 长按 3 倍速 ----
+    private boolean longPressing = false;
+    private float touchDownX = 0, touchDownY = 0;
+    private final Runnable startLongPress = () -> {
+        // 用 this. 限定：这些状态字段声明在下面，避免字段初始化器里的 illegal forward reference
+        if (this.drawerOpened || this.seeking || this.player == null || this.ended || this.released) return;
+        this.longPressing = true;
+        this.player.setPlaybackParameters(new PlaybackParameters(3.0f));
+        showTip("3.0× 倍速播放中 · 松手恢复", false);
+    };
+
+    // ---- 横竖屏 ----
+    private boolean autoOrientDone = false;
+    private ImageView orientationFallback;
 
     private File file;
     private int index = 0;            // 当前集的 vid_index
@@ -122,6 +146,11 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         buildUi();
+        // 用户上一集手动切过方向：连播换集时立即沿用，别闪一下又变回自动判断
+        if (sUserOrientation != 0) {
+            autoOrientDone = true;
+            applyOrientation(sUserOrientation);
+        }
         hideSystemBars();
         keepWebViewAlive();
 
@@ -130,6 +159,10 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         startPlayback();
+        // 播放页一起来就上报「实际在播第几集」。这是历史进度的权威来源：
+        // 不管是 JS 起播、选集、还是原生 pre-armed 直切下一集，只要新页起来了就写准，
+        // 不再依赖 ended / playing 事件有没有在正确的时机送达（修自动连播后集数不记录）。
+        VideoOpenerPlugin.notifyPlaying(index, true);
     }
 
     /** episodes 用 JSON 数组传进来（vid_index 不一定从 1 连续递增），缺失时退回 1..total */
@@ -177,15 +210,15 @@ public class PlayerActivity extends AppCompatActivity {
         videoBox.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 手势层：双击暂停/继续、水平滑动快进/快退（B站式）。
+        // 手势层：双击暂停/继续、水平滑动快进/快退（B站式）、长按 3 倍速。
         // 平时只"旁听"不消费，单击呼出控制器、进度条拖动、按钮点击都不受影响；
-        // 一旦识别出滑动 seek，就自己消费后续事件，免得 PlayerView 把它当成一次单击。
+        // 一旦识别出滑动 seek / 长按倍速，就自己消费后续事件，免得 PlayerView 把它当成单击。
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (drawerOpened || seeking) return false;
+                if (drawerOpened || seeking || longPressing) return false;
                 togglePlayPause();
                 return true;
             }
@@ -195,17 +228,36 @@ public class PlayerActivity extends AppCompatActivity {
                 return onSeekScroll(e1, e2);
             }
         });
+        // 长按自己用 Handler 判定，关掉 GestureDetector 的长按以免两套逻辑打架
         gestureDetector.setIsLongpressEnabled(false);
         playerView.setOnTouchListener((v, ev) -> {
             if (gestureDetector != null && !drawerOpened) gestureDetector.onTouchEvent(ev);
             int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                touchDownX = ev.getX();
+                touchDownY = ev.getY();
+                if (!drawerOpened && player != null && !ended) {
+                    handler.removeCallbacks(startLongPress);
+                    handler.postDelayed(startLongPress, LONG_PRESS_MS);
+                }
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                // 手指一移动就取消长按判定（那是滑动 seek / 普通滚动）
+                if (Math.abs(ev.getX() - touchDownX) > dp(12)
+                        || Math.abs(ev.getY() - touchDownY) > dp(12)) {
+                    handler.removeCallbacks(startLongPress);
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                handler.removeCallbacks(startLongPress);
+                if (longPressing) {
+                    stopLongPress();
+                    return true;   // 长按结束不要顺带弹出控制栏
+                }
                 if (seeking) {
                     finishSeek(action == MotionEvent.ACTION_UP);
                     return true;   // 滑动结束不要顺带弹出控制栏
                 }
             }
-            return seeking;
+            return seeking || longPressing;
         });
 
         // 抽屉打开时的遮罩：铺满整屏（在抽屉下层），点左侧任意非抽屉位置就收起抽屉
@@ -219,6 +271,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         buildTopBar();
         buildEpisodeButton();
+        buildOrientationButton();
         buildDrawer();
 
         // 顶部返回栏跟着控制器一起显示/隐藏（用匿名类避免两个重载的歧义）
@@ -228,6 +281,7 @@ public class PlayerActivity extends AppCompatActivity {
                 boolean show = visibility == View.VISIBLE && !drawerOpened;
                 if (topBar != null) topBar.setVisibility(show ? View.VISIBLE : View.GONE);
                 if (epButtonFallback != null) epButtonFallback.setVisibility(show ? View.VISIBLE : View.GONE);
+                if (orientationFallback != null) orientationFallback.setVisibility(show ? View.VISIBLE : View.GONE);
             }
         });
 
@@ -390,6 +444,60 @@ public class PlayerActivity extends AppCompatActivity {
         btn.setBackground(bg);
         btn.setOnClickListener(v -> openDrawer());
         return btn;
+    }
+
+    /** 右下角横/竖屏切换按钮（用户提供的白色透明图标），跟「选集」一起放在底部控制栏。 */
+    private void buildOrientationButton() {
+        ImageView btn = new ImageView(this);
+        btn.setImageResource(R.drawable.ic_orientation);
+        btn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btn.setPadding(dp(5), dp(5), dp(5), dp(5));
+        btn.setContentDescription("切换横竖屏");
+        btn.setOnClickListener(v -> toggleOrientation());
+
+        LinearLayout basic = playerView.findViewById(androidx.media3.ui.R.id.exo_basic_controls);
+        if (basic != null) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(30));
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            lp.rightMargin = dp(10);
+            basic.addView(btn, lp);          // 加在末尾 = 控制栏最右侧（右下角）
+            return;
+        }
+        // 退化：拿不到控制栏时贴在右下角，跟着控制器一起显隐
+        orientationFallback = btn;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                dp(34), dp(34), Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, dp(24), dp(80));
+        videoBox.addView(btn, lp);
+        btn.setVisibility(View.GONE);
+    }
+
+    private void toggleOrientation() {
+        boolean landscape = getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        sUserOrientation = landscape ? 2 : 1;   // 当前横屏→切竖屏，当前竖屏→切横屏
+        autoOrientDone = true;                  // 用户选过，别再被分辨率判断覆盖
+        applyOrientation(sUserOrientation);
+        showTip(sUserOrientation == 1 ? "已切换为横屏" : "已切换为竖屏", true);
+    }
+
+    /** 透明窗口在个别系统版本上不允许请求方向，try/catch 兜底，失败也不影响播放。 */
+    private void applyOrientation(int mode) {
+        try {
+            if (mode == 1) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            else if (mode == 2) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        } catch (Throwable ignore) { }
+    }
+
+    /** 长按结束 / 进后台 / 页面销毁时恢复正常速度 */
+    private void stopLongPress() {
+        handler.removeCallbacks(startLongPress);
+        if (!longPressing) return;
+        longPressing = false;
+        if (player != null) {
+            try { player.setPlaybackParameters(PlaybackParameters.DEFAULT); } catch (Throwable ignore) { }
+        }
+        hideTip();
     }
 
     private void buildDrawer() {
@@ -589,6 +697,11 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                autoOrientByVideo(videoSize);
+            }
+
+            @Override
             public void onPlayerError(PlaybackException error) {
                 String msg = error.getErrorCodeName();
                 if (error.getCause() != null && error.getCause().getMessage() != null) {
@@ -610,6 +723,19 @@ public class PlayerActivity extends AppCompatActivity {
         startEndWatch();
     }
 
+    /** 首帧拿到视频尺寸后自动定横/竖屏（竖屏短剧 1080x1920 → 竖屏，横屏片源 → 横屏）。
+     *  带 90°/270° 旋转元数据的片源要把宽高换回来再判断；用户手动切过就听用户的。 */
+    private void autoOrientByVideo(VideoSize size) {
+        if (autoOrientDone || size == null || size.width <= 0 || size.height <= 0) return;
+        autoOrientDone = true;
+        int w = size.width, h = size.height;
+        if (size.unappliedRotationDegrees == 90 || size.unappliedRotationDegrees == 270) {
+            int t = w; w = h; h = t;
+        }
+        if (sUserOrientation != 0) applyOrientation(sUserOrientation);
+        else applyOrientation(w > h ? 1 : 2);
+    }
+
     /** 双击：暂停 / 继续 */
     private void togglePlayPause() {
         if (player == null || ended) return;
@@ -627,7 +753,7 @@ public class PlayerActivity extends AppCompatActivity {
     /** 手势层识别出水平滑动：只在画面中间区域、且横向位移明显时进入 seek 模式。
      *  顶部返回栏、底部进度条/按钮区域不接管，避免和控件冲突。 */
     private boolean onSeekScroll(MotionEvent e1, MotionEvent e2) {
-        if (drawerOpened || player == null || ended || e1 == null || e2 == null) return false;
+        if (drawerOpened || longPressing || player == null || ended || e1 == null || e2 == null) return false;
         float dx = e2.getX() - e1.getX();
         float dy = e2.getY() - e1.getY();
         long dur = player.getDuration();
@@ -785,8 +911,8 @@ public class PlayerActivity extends AppCompatActivity {
         intent.putExtra("episodes", arr.toString());
         intent.putExtra("title", seriesTitle);
         startActivity(intent);
-        // 让 JS 同步到正在播的集数，并继续预下载再下一集
-        VideoOpenerPlugin.notifyPlaying(next);
+        // 让 JS 同步到正在播的集数，并继续预下载再下一集（这里不是 onCreate，允许预下载）
+        VideoOpenerPlugin.notifyPlaying(next, false);
         finish();
     }
 
@@ -840,6 +966,7 @@ public class PlayerActivity extends AppCompatActivity {
      *  用户再按一次返回就直接退出 APP，看起来像"手势后退把 APP 退掉了"。
      *  注意：自动连播 launchNext 里的 finish 不能走这里，否则切集会跳回浏览页。 */
     private void exitToHome() {
+        sUserOrientation = 0;   // 退出播放页后，下次打开新剧重新按分辨率自动判断
         VideoOpenerPlugin.notifyLeave();
         // 显式把主界面带回前台：有些启动方式下播放页是单独 task，只 finish 会直接退回桌面，
         // 看起来就像"后退手势把 APP 退掉了"。CLEAR_TOP 会复用已有的主界面实例。
@@ -871,6 +998,17 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // 切到后台 / 锁屏：自动暂停，别只闻其声；回到前台保持暂停（双击或点播放继续）
+        stopLongPress();
+        if (player != null && !ended && player.getPlayWhenReady()) {
+            player.pause();
+            showTip("已暂停 · 双击继续", false);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         hideSystemBars();
@@ -888,6 +1026,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void releasePlayer() {
         if (released) return;
         released = true;
+        stopLongPress();
         handler.removeCallbacksAndMessages(null);
         if (playerView != null) playerView.setPlayer(null);
         if (player != null) {

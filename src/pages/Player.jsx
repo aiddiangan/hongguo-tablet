@@ -29,7 +29,7 @@ const STALL_MS = 25000;
 export default function Player({ session, onBack }) {
   const videoRef = useRef(null);
   const blobUrlRef = useRef(null);
-  const [current, setCurrent] = useState(1);
+  const [current, setCurrent] = useState(() => Number(session?.startIndex) || 1);
   const [status, setStatus] = useState(''); // '' | 'loading' | 'decrypting' | 'error'
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
@@ -80,7 +80,8 @@ export default function Player({ session, onBack }) {
     } catch (_) { /* localStorage 不可用时不影响播放 */ }
   }, []);
 
-  useEffect(() => { if (session?.startIndex) setCurrent(session.startIndex); }, [session]);
+  // session 变化时同步显示（历史续播要显示"第 N 集"），并作为起播依据
+  useEffect(() => { if (session) setCurrent(Number(session.startIndex) || 1); }, [session]);
 
   /** 取消正在进行的预下载（用户点了别的集，预下载就没意义了） */
   const stopPrefetch = useCallback(() => {
@@ -294,11 +295,13 @@ export default function Player({ session, onBack }) {
         const list = epsRef.current || [];
         const pos = list.findIndex(e => Number(e.vid_index) === finished);
         if (pos < 0 || pos + 1 >= list.length) return;   // 找不到 或 已是最后一集
-        playRef.current(list[pos + 1].vid_index);
+        const nextIdx = Number(list[pos + 1].vid_index);
+        writeHistory(nextIdx);   // 先记进度：后面准备失败也不会把"看到第几集"丢掉
+        playRef.current(nextIdx);
       });
     } catch (_) { /* 非原生环境忽略 */ }
     return () => { if (handle && handle.remove) handle.remove(); };
-  }, []);
+  }, [writeHistory]);
 
   // 播放页里点「选集」抽屉中的某一集 → 走同一套准备流程
   useEffect(() => {
@@ -320,15 +323,20 @@ export default function Player({ session, onBack }) {
         const playing = Number(ev && ev.index) || 0;
         if (playing <= 0) return;
         setCurrent(playing);
-        writeHistory(playing);   // 原生直切下一集不经过 playEpisode，这里补记进度
-        if (prefetchRef.current) prefetchRef.current(nextOf(playing, epsRef.current));
+        writeHistory(playing);   // 播放页上报的集数是权威值，历史进度一定跟着它走
+        // onCreate 上报只做同步，不预下载：当前这一集可能还在下载，避免两路 8MB 并发
+        if (!ev?.fromCreate && prefetchRef.current) {
+          prefetchRef.current(nextOf(playing, epsRef.current));
+        }
       });
     } catch (_) { /* 非原生环境忽略 */ }
     return () => { if (handle && handle.remove) handle.remove(); };
   }, [writeHistory]);
 
   useEffect(() => {
-    if (session) playEpisode(current);
+    // 关键：这里必须用 session.startIndex，不能用 current —— setCurrent 是异步 state，
+    // 同一批 effect 里 current 还是上一次渲染的值，历史续播因此总从第 1 集开始。
+    if (session) playEpisode(Number(session.startIndex) || 1);
     return () => {
       if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
       prefetchTokenRef.current++;
