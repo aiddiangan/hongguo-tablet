@@ -2,6 +2,7 @@ package com.hongguo.tablet;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Point;
@@ -162,10 +163,11 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         buildUi();
-        // 用户上一集手动切过方向：连播换集时立即沿用，别闪一下又变回自动判断
+        // 用户上一集手动切过方向：连播换集时立即沿用，别闪一下又变回自动判断。
+        // 用前台请求路径（宿主同步），否则新页刚起宿主仍 paused，方向可能被系统回退。
         if (sUserOrientation != 0) {
             autoOrientDone = true;
-            applyOrientation(sUserOrientation);
+            applyUserOrientation(sUserOrientation);
         }
         hideSystemBars();
         keepWebViewAlive();
@@ -528,7 +530,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         sUserOrientation = (current == 1) ? 2 : 1;   // 横↔竖 互为反向
         autoOrientDone = true;                       // 用户选过，别再被分辨率判断覆盖
-        applyOrientation(sUserOrientation);
+        applyUserOrientation(sUserOrientation);
         showTip(sUserOrientation == 1 ? "已切换为横屏" : "已切换为竖屏", true);
     }
 
@@ -571,6 +573,49 @@ public class PlayerActivity extends AppCompatActivity {
                 && sTop == this) {
             VideoOpenerPlugin.setHostOrientation(sAppliedOrientation);
         }
+    };
+
+    /** 用户手动点「横竖屏」按钮 —— 必须由前台播放页自己请求方向才立即生效。
+     *
+     *  899b739 为修首次竖屏露底，把方向请求整个委托给下层 MainActivity。但 MainActivity
+     *  被半透明播放页盖住时处于 paused，setRequestedOrientation 会被系统挂起（"下次可见
+     *  才生效"），于是按钮点了不转 —— 而首次自动定向时机很早、宿主还没稳定暂停，所以能用。
+     *  Android 9(API28)+ 已移除"半透明 Activity 不得请求方向"的 onCreate 限制，前台请求
+     *  完全合法且会立即触发整屏旋转。这里恢复由前台自己请求，并让宿主同步同一方向兜底。 */
+    private void applyUserOrientation(int mode) {
+        sAppliedOrientation = mode;
+        requestOrientationEverywhere(mode);
+        handler.removeCallbacks(orientationVerify);
+        if (mode == 1 || mode == 2) handler.postDelayed(orientationVerify, 700);
+    }
+
+    /** 前台播放页 + 下层宿主同时请求同一方向：
+     *  ① 前台自己 setRequestedOrientation —— 立即触发整屏旋转（真正让它转起来的路径）；
+     *  ② 宿主同步同方向 —— 系统对半透明前台窗口会采用下层不透明 Activity 的方向，
+     *     两者一致才不会被拉回、也不会把窗口裁成竖屏窄条（露底/黑圆环）。 */
+    private void requestOrientationEverywhere(int mode) {
+        try {
+            if (mode == 1) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            else if (mode == 2) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            else setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        } catch (Throwable ignore) { }  // 极老设备(8.0/8.1)半透明窗口会拒绝，忽略后靠宿主设置
+        VideoOpenerPlugin.setHostOrientation(mode);
+    }
+
+    /** 700ms 后实测屏幕真实方向；没转到位就前台 + 宿主再补请求一次，仍失败则给出明确反馈。 */
+    private final Runnable orientationVerify = () -> {
+        if (released || sTop != this) return;
+        int mode = sAppliedOrientation;
+        if (mode != 1 && mode != 2) return;
+        if (isScreenLandscape() == (mode == 1)) return;      // 已转到位
+        requestOrientationEverywhere(mode);                   // 再补一次
+        handler.postDelayed(() -> {
+            if (released || sTop != this) return;
+            int m = sAppliedOrientation;
+            if ((m == 1 || m == 2) && isScreenLandscape() != (m == 1)) {
+                showTip("方向切换未生效，请再点一次", true);
+            }
+        }, 700);
     };
 
     /** 长按结束 / 进后台 / 页面销毁时恢复正常速度 */
@@ -1127,7 +1172,9 @@ public class PlayerActivity extends AppCompatActivity {
         sUserOrientation = 0;   // 退出播放页后，下次打开新剧重新按分辨率自动判断
         sAppliedOrientation = 0;
         handler.removeCallbacks(orientationRetry);
-        // 方向是向宿主 MainActivity 借的，离开时还回去，否则首页会被锁在竖屏
+        handler.removeCallbacks(orientationVerify);
+        // 播放页自己也借了方向，离开时一并还回去，否则首页会被锁在横/竖屏
+        try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); } catch (Throwable ignore) { }
         VideoOpenerPlugin.setHostOrientation(0);
         VideoOpenerPlugin.notifyLeave();
         // 显式把主界面带回前台：有些启动方式下播放页是单独 task，只 finish 会直接退回桌面，
@@ -1191,6 +1238,7 @@ public class PlayerActivity extends AppCompatActivity {
             sTop = null;
             sAppliedOrientation = 0;
             handler.removeCallbacks(orientationRetry);
+            handler.removeCallbacks(orientationVerify);
             VideoOpenerPlugin.setHostOrientation(0);
         }
         super.onDestroy();
