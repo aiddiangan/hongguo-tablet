@@ -4,10 +4,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Point;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +19,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowMetrics;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
@@ -62,6 +65,11 @@ public class PlayerActivity extends AppCompatActivity {
     /** 用户手动选的屏幕方向：0=按视频分辨率自动、1=横屏、2=竖屏。
      *  连播换集时保持（每集都是新 Activity），退出播放页时清零。 */
     private static int sUserOrientation = 0;
+
+    /** 最近一次实际请求宿主的方向（1=横 2=竖，0=还没定过）。
+     *  按钮切换拿它取反，避免依赖半透明窗口里会滞后的 Configuration.orientation：
+     *  短剧本来就是竖屏，滞后值会让每次点击都算成"切竖屏"，看起来就是按钮没反应。 */
+    private static int sAppliedOrientation = 0;
 
     private static final int TIP_MS = 1800;
     private static final int PICK_TIMEOUT_MS = 25000;
@@ -509,22 +517,61 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void toggleOrientation() {
-        boolean landscape = getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_LANDSCAPE;
-        sUserOrientation = landscape ? 2 : 1;   // 当前横屏→切竖屏，当前竖屏→切横屏
-        autoOrientDone = true;                  // 用户选过，别再被分辨率判断覆盖
+        // 关键：用「上次请求的方向」取反，不读屏幕/Configuration。
+        // 半透明窗口的 Configuration 会滞后；而屏幕万一还没转成目标方向时读屏幕宽高也会
+        // 导致连续点都算成同一个方向。sAppliedOrientation 由自动定向与每次切换共同维护，
+        // 是"用户想让屏幕朝哪个方向"的权威值，连点必定来回切换。
+        int current = sAppliedOrientation;
+        if (current == 0) {
+            // 还没定向过（极少见）：用屏幕真实像素推断一次，不用滞后的 Configuration
+            current = isScreenLandscape() ? 1 : 2;
+        }
+        sUserOrientation = (current == 1) ? 2 : 1;   // 横↔竖 互为反向
+        autoOrientDone = true;                       // 用户选过，别再被分辨率判断覆盖
         applyOrientation(sUserOrientation);
         showTip(sUserOrientation == 1 ? "已切换为横屏" : "已切换为竖屏", true);
+    }
+
+    /** 读屏幕真实方向：优先用窗口/屏幕像素宽高，半透明 Activity 的 Configuration 不可靠。 */
+    private boolean isScreenLandscape() {
+        try {
+            int w, h;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowMetrics wm = getWindowManager().getCurrentWindowMetrics();
+                w = wm.getBounds().width();
+                h = wm.getBounds().height();
+            } else {
+                Point size = new Point();
+                getWindowManager().getDefaultDisplay().getSize(size);
+                w = size.x; h = size.y;
+            }
+            if (w > 0 && h > 0) return w > h;
+        } catch (Throwable ignore) { }
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
     /** 屏幕方向交给下层不透明的 MainActivity 请求。
      *  本页是 windowIsTranslucent=true 的半透明窗口，自己 setRequestedOrientation 会被
      *  系统忽略/抛异常（"Only fullscreen opaque activities can request orientation"），
      *  小米上还会把窗口裁成一条居中竖屏窄带、屏幕却没转，于是两侧露出首页 + 黑色圆环。
-     *  让宿主旋转后，本页作为半透明窗口跟随宿主方向并保持 match_parent 全屏，问题消失。 */
+     *  让宿主旋转后，本页作为半透明窗口跟随宿主方向并保持 match_parent 全屏，问题消失。
+     *
+     *  宿主被本页盖住时处于 paused，首次 setRequestedOrientation 有可能被系统挂起，
+     *  所以延时补一次；反复调用是幂等的，不会导致来回翻转。 */
     private void applyOrientation(int mode) {
+        sAppliedOrientation = mode;
         VideoOpenerPlugin.setHostOrientation(mode);
+        handler.removeCallbacks(orientationRetry);
+        if (mode == 1 || mode == 2) handler.postDelayed(orientationRetry, 300);
     }
+
+    /** 宿主 paused 时首帧方向请求可能被挂起，补一次确保真正转过去。 */
+    private final Runnable orientationRetry = () -> {
+        if (!released && (sAppliedOrientation == 1 || sAppliedOrientation == 2)
+                && sTop == this) {
+            VideoOpenerPlugin.setHostOrientation(sAppliedOrientation);
+        }
+    };
 
     /** 长按结束 / 进后台 / 页面销毁时恢复正常速度 */
     private void stopLongPress() {
@@ -1078,6 +1125,8 @@ public class PlayerActivity extends AppCompatActivity {
      *  注意：自动连播 launchNext 里的 finish 不能走这里，否则切集会跳回浏览页。 */
     private void exitToHome() {
         sUserOrientation = 0;   // 退出播放页后，下次打开新剧重新按分辨率自动判断
+        sAppliedOrientation = 0;
+        handler.removeCallbacks(orientationRetry);
         // 方向是向宿主 MainActivity 借的，离开时还回去，否则首页会被锁在竖屏
         VideoOpenerPlugin.setHostOrientation(0);
         VideoOpenerPlugin.notifyLeave();
@@ -1140,6 +1189,8 @@ public class PlayerActivity extends AppCompatActivity {
         // 旧页销毁时 sTop 已不是自己 —— 这里归还方向不会让连播闪一下旋转。
         if (sTop == this) {
             sTop = null;
+            sAppliedOrientation = 0;
+            handler.removeCallbacks(orientationRetry);
             VideoOpenerPlugin.setHostOrientation(0);
         }
         super.onDestroy();

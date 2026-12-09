@@ -92,11 +92,19 @@ public class VideoOpenerPlugin extends Plugin {
         final android.app.Activity host = p.getActivity();
         if (host == null) return;
         host.runOnUiThread(() -> {
+            // 让 MainActivity 记住这个值：宿主 paused 时的请求可能被挂起，
+            // 等它下次 onResume（播放页退出/切后台回来）时再补一次。
+            // mode=0（退出播放页）时也写 0，清掉备忘，首页方向才会恢复跟随系统。
+            if (host instanceof MainActivity) {
+                ((MainActivity) host).pendingOrientation = mode;
+            }
             try {
+                // 用固定方向常量（不是 SENSOR_*）：SENSOR 方向依赖物理传感器 + 系统旋转锁，
+                // 平板上开启"自动旋转锁定"时会拒绝切换，表现为点了没反应。
                 if (mode == 1) {
-                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
                 } else if (mode == 2) {
-                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
                 } else {
                     host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 }
