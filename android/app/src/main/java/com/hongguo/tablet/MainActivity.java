@@ -15,6 +15,15 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(VideoOpenerPlugin.class);
         super.onCreate(savedInstanceState);
+        // 挖孔屏：竖屏默认允许绘制进挖孔区，横屏默认不允许。播放页是半透明窗口，
+        // 横屏时它左侧的挖孔区若不绘制，透出的就是本页/装饰的白条。宿主也设成
+        // SHORT_EDGES，横竖屏都允许内容铺到挖孔区（API 26+）。
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try {
+                getWindow().setLayoutInDisplayCutoutMode(
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+            } catch (Throwable ignore) { }
+        }
     }
 
     @Override
