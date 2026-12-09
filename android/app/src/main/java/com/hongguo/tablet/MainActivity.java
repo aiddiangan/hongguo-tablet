@@ -18,7 +18,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         // 从播放页返回 / 切后台回来时，把播放期间请求的方向补应用一次，
         // 这样即使当时的请求被挂起，屏幕方向最终也是对的。
