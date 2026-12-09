@@ -1138,6 +1138,12 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void hideSystemBars() {
+        // 系统栏底色也强制设黑：横屏时系统栏挪到长边（navigationBar），
+        // 部分 ROM 上 hide() 会因手势/刘海策略留一条，黑底能保证不留白条。
+        try {
+            getWindow().setStatusBarColor(Color.BLACK);
+            getWindow().setNavigationBarColor(Color.BLACK);
+        } catch (Throwable ignore) { }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (c != null) {
@@ -1199,6 +1205,11 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // 竖→横旋转后，系统栏会从顶部挪到长边并重新显示：立刻再隐藏一次，
+        // 同时把状态栏/导航栏底色按新方向设黑（横屏侧边白条的根因）。
+        // 延后一帧再补一次，覆盖部分 ROM 在旋转动画结束后重新发系统栏 insets。
+        hideSystemBars();
+        handler.postDelayed(this::hideSystemBars, 300);
         // 旋转后抽屉与画面尺寸都要重算（不要 close+open，动画会互相取消）
         if (drawerOpened) {
             drawer.animate().cancel();
