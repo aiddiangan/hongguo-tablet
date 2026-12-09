@@ -11,10 +11,30 @@ public class MainActivity extends BridgeActivity {
      */
     volatile int pendingOrientation = 0;
 
+    /** 播放页是半透明窗口，横屏时窗口边缘可能透出本页。播放期间盖一层纯黑，
+     *  这样即使窗口没铺满，透出来的也是黑色而不是网页浅灰底 #f6f7f9。 */
+    private static android.view.View sPlayShade;
+
+    static void setPlayShade(boolean on) {
+        if (sPlayShade != null) {
+            sPlayShade.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+    }
+
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
         registerPlugin(VideoOpenerPlugin.class);
         super.onCreate(savedInstanceState);
+        try {
+            android.view.ViewGroup content = findViewById(android.R.id.content);
+            android.view.View shade = new android.view.View(this);
+            shade.setBackgroundColor(android.graphics.Color.BLACK);
+            shade.setVisibility(android.view.View.GONE);
+            content.addView(shade, new android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+            sPlayShade = shade;
+        } catch (Throwable ignore) { }
         // 挖孔屏：竖屏默认允许绘制进挖孔区，横屏默认不允许。播放页是半透明窗口，
         // 横屏时它左侧的挖孔区若不绘制，透出的就是本页/装饰的白条。宿主也设成
         // SHORT_EDGES，横竖屏都允许内容铺到挖孔区（API 26+）。

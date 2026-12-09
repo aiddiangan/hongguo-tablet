@@ -163,6 +163,8 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         buildUi();
+        // 半透明窗口可能透出底层首页，播放期间让它盖黑底兜底。
+        try { MainActivity.setPlayShade(true); } catch (Throwable ignore) { }
         // 用户上一集手动切过方向：连播换集时立即沿用，别闪一下又变回自动判断。
         // 用前台请求路径（宿主同步），否则新页刚起宿主仍 paused，方向可能被系统回退。
         if (sUserOrientation != 0) {
@@ -1138,17 +1140,24 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void hideSystemBars() {
-        // 挖孔/刘海屏横屏时，挖孔挪到屏幕左侧。默认的 cutout 模式
-        // （LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT）在竖屏允许窗口绘制进挖孔区、
-        // 横屏却不允许 —— 这正是「竖屏没白条、横屏左侧一条白」的根因。
-        // 改成 SHORT_EDGES：横竖屏都允许内容绘制到短边的挖孔区，
-        // 配合 windowBackground=黑，把那条白彻底盖住。API 26+ 才支持。
+        // 根因（已用截图像素确认）：白条颜色 (250,250,250) 等于首页网页背景 #f6f7f9，
+        // 不是系统栏也不是挖孔。播放页是 windowIsTranslucent=true 的半透明窗口，
+        // 横屏时系统按 insets 把窗口左边让出约 5% 宽，那块没被本窗口覆盖，透出了
+        // 底下首页 WebView 的浅灰底。SHORT_EDGES 对半透明窗口会被系统降级，所以
+        // 之前三次改 cutout 都无效。
+        //
+        // 正解：FLAG_LAYOUT_NO_LIMITS 让窗口无视所有 insets 铺满整屏（含左侧那条），
+        // 本页 root 是黑色 MATCH_PARENT，会把那块彻底盖成黑色。
+        // 同时用标准 setAttributes 写法再设一次 SHORT_EDGES 覆盖挖孔区。
+        try {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+        } catch (Throwable ignore) { }
         if (Build.VERSION.SDK_INT >= 27) {
             try {
-                int mode = android.view.WindowManager.LayoutParams.class
-                        .getField("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES").getInt(null);
-                getWindow().getClass().getMethod("setLayoutInDisplayCutoutMode", int.class)
-                        .invoke(getWindow(), mode);
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
             } catch (Throwable ignore) { }
         }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -1257,6 +1266,8 @@ public class PlayerActivity extends AppCompatActivity {
             handler.removeCallbacks(orientationRetry);
             handler.removeCallbacks(orientationVerify);
             VideoOpenerPlugin.setHostOrientation(0);
+            // 真正离开播放页：撤掉底层首页的黑遮罩。
+            try { MainActivity.setPlayShade(false); } catch (Throwable ignore) { }
         }
         super.onDestroy();
     }
