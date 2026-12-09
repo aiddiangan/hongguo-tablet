@@ -108,6 +108,15 @@ public class PlayerActivity extends AppCompatActivity {
         showTip("3.0× 倍速播放中 · 松手恢复", false);
     };
 
+    // ---- 上/下滑切集（抖音式）----
+    private boolean episodeSwiping = false;
+    private int swipeTargetIndex = 0;
+    private boolean swipeIsPrev = false;
+    private TextView swipeBox;
+    private final Runnable hideSwipeBox = () -> {
+        if (!this.episodeSwiping && this.swipeBox != null) this.swipeBox.setVisibility(View.GONE);
+    };
+
     // ---- 横竖屏 ----
     private boolean autoOrientDone = false;
     private ImageView orientationFallback;
@@ -218,14 +227,16 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public boolean onDoubleTap(MotionEvent e) {
-                if (drawerOpened || seeking || longPressing) return false;
+                if (drawerOpened || seeking || longPressing || episodeSwiping) return false;
                 togglePlayPause();
                 return true;
             }
 
             @Override
             public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
-                return onSeekScroll(e1, e2);
+                // 横向为主 → 快进/快退；纵向为主 → 切集。两者不会同时触发
+                if (onSeekScroll(e1, e2)) return true;
+                return onEpisodeSwipe(e1, e2);
             }
         });
         // 长按自己用 Handler 判定，关掉 GestureDetector 的长按以免两套逻辑打架
@@ -236,12 +247,13 @@ public class PlayerActivity extends AppCompatActivity {
             if (action == MotionEvent.ACTION_DOWN) {
                 touchDownX = ev.getX();
                 touchDownY = ev.getY();
+                swipeTargetIndex = 0;
                 if (!drawerOpened && player != null && !ended) {
                     handler.removeCallbacks(startLongPress);
                     handler.postDelayed(startLongPress, LONG_PRESS_MS);
                 }
             } else if (action == MotionEvent.ACTION_MOVE) {
-                // 手指一移动就取消长按判定（那是滑动 seek / 普通滚动）
+                // 手指一移动就取消长按判定（那是滑动 seek / 切集 / 普通滚动）
                 if (Math.abs(ev.getX() - touchDownX) > dp(12)
                         || Math.abs(ev.getY() - touchDownY) > dp(12)) {
                     handler.removeCallbacks(startLongPress);
@@ -252,12 +264,16 @@ public class PlayerActivity extends AppCompatActivity {
                     stopLongPress();
                     return true;   // 长按结束不要顺带弹出控制栏
                 }
+                if (episodeSwiping) {
+                    finishSwipe(action == MotionEvent.ACTION_UP);
+                    return true;   // 切集滑动结束不要顺带弹出控制栏
+                }
                 if (seeking) {
                     finishSeek(action == MotionEvent.ACTION_UP);
                     return true;   // 滑动结束不要顺带弹出控制栏
                 }
             }
-            return seeking || longPressing;
+            return seeking || longPressing || episodeSwiping;
         });
 
         // 抽屉打开时的遮罩：铺满整屏（在抽屉下层），点左侧任意非抽屉位置就收起抽屉
@@ -297,6 +313,7 @@ public class PlayerActivity extends AppCompatActivity {
         root.addView(tip, tlp);
 
         buildSeekBox();
+        buildSwipeBox();
     }
 
     /** 控制栏默认会给整个画面盖一层 60% 左右的黑色遮罩（截图里"黑黑的"就是它）。
@@ -365,6 +382,26 @@ public class PlayerActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER);
         root.addView(seekBox, lp);
+    }
+
+    /** 上/下滑切集时的居中提示框 */
+    private void buildSwipeBox() {
+        swipeBox = new TextView(this);
+        swipeBox.setTextColor(Color.WHITE);
+        swipeBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        swipeBox.setGravity(Gravity.CENTER);
+        swipeBox.setShadowLayer(4f, 0f, 1f, Color.BLACK);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xDD14141A);
+        bg.setCornerRadius(dp(14));
+        swipeBox.setBackground(bg);
+        swipeBox.setPadding(dp(22), dp(13), dp(22), dp(13));
+        swipeBox.setVisibility(View.GONE);
+        swipeBox.setClickable(false);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        root.addView(swipeBox, lp);
     }
 
     private void buildTopBar() {
@@ -753,7 +790,7 @@ public class PlayerActivity extends AppCompatActivity {
     /** 手势层识别出水平滑动：只在画面中间区域、且横向位移明显时进入 seek 模式。
      *  顶部返回栏、底部进度条/按钮区域不接管，避免和控件冲突。 */
     private boolean onSeekScroll(MotionEvent e1, MotionEvent e2) {
-        if (drawerOpened || longPressing || player == null || ended || e1 == null || e2 == null) return false;
+        if (drawerOpened || longPressing || episodeSwiping || player == null || ended || e1 == null || e2 == null) return false;
         float dx = e2.getX() - e1.getX();
         float dy = e2.getY() - e1.getY();
         long dur = player.getDuration();
@@ -814,6 +851,80 @@ public class PlayerActivity extends AppCompatActivity {
         long m = s / 60, ss = s % 60;
         if (m >= 60) return String.format("%d:%02d:%02d", m / 60, m % 60, ss);
         return String.format("%02d:%02d", m, ss);
+    }
+
+    // ------------------------------------------------------ 上/下滑切集
+
+    /** 数组顺序上的上一集 vid_index；已是第一集返回 0 */
+    private int prevIndex() {
+        int pos = episodes.indexOf(index);
+        if (pos > 0) return episodes.get(pos - 1);
+        return (total > 0 && index > 1) ? index - 1 : 0;
+    }
+
+    /** 纵向滑动为主时进入切集模式：上滑=上一集，下滑=下一集（按用户要求）。 */
+    private boolean onEpisodeSwipe(MotionEvent e1, MotionEvent e2) {
+        if (drawerOpened || longPressing || seeking || player == null || ended
+                || e1 == null || e2 == null) return false;
+        float dx = e2.getX() - e1.getX();
+        float dy = e2.getY() - e1.getY();
+
+        if (!episodeSwiping) {
+            if (Math.abs(dy) < dp(28) || Math.abs(dy) < Math.abs(dx) * 1.15f) return false;
+            float w = playerView.getWidth(), h = playerView.getHeight();
+            // 左右边缘留给系统返回手势；顶部留白避开返回栏
+            if (w > 0 && (e1.getX() < dp(28) || e1.getX() > w - dp(28))) return false;
+            if (h > 0 && e1.getY() < h * 0.10f) return false;
+            episodeSwiping = true;
+            handler.removeCallbacks(hideSwipeBox);
+            playerView.hideController();
+            hideTip();
+        }
+        updateSwipePreview(dy);
+        return true;
+    }
+
+    private void updateSwipePreview(float dy) {
+        boolean up = dy < 0;                       // 手指向上滑
+        int target = up ? prevIndex() : nextIndex();
+        swipeIsPrev = up;
+        swipeTargetIndex = target;
+        if (target <= 0) {
+            showSwipeTip(up ? "已经是第一集" : "已经是最后一集");
+        } else {
+            showSwipeTip((up ? "↑ 松手看上一集" : "↓ 松手看下一集") + "   第 " + target + " 集");
+        }
+    }
+
+    private void showSwipeTip(String text) {
+        if (swipeBox == null) return;
+        swipeBox.setText(text);
+        swipeBox.setVisibility(View.VISIBLE);
+        swipeBox.animate().cancel();
+        swipeBox.setAlpha(1f);
+        handler.removeCallbacks(hideSwipeBox);
+    }
+
+    /** 松手才真正切集；首集/末集只提示不动作。 */
+    private void finishSwipe(boolean apply) {
+        if (!episodeSwiping) return;
+        episodeSwiping = false;
+        handler.removeCallbacks(hideSwipeBox);
+        if (!apply) { handler.postDelayed(hideSwipeBox, 300); return; }
+
+        int target = swipeTargetIndex;
+        if (target <= 0) {
+            showSwipeTip(swipeIsPrev ? "已经是第一集" : "已经是最后一集");
+            handler.postDelayed(hideSwipeBox, 1200);
+            return;   // 边界：不切集
+        }
+        showSwipeTip("正在切换第 " + target + " 集…");
+        handler.postDelayed(hideSwipeBox, 1200);
+
+        // 优先用已经预下载好的文件直切（秒开），否则交给 JS 下载解密后起新播放页
+        String armed = VideoOpenerPlugin.takeArmed(target);
+        if (armed != null) launchNext(target, armed);
+        else VideoOpenerPlugin.notifyPick(target);
     }
 
     // ------------------------------------------------- 播完检测（看门狗）
@@ -981,6 +1092,8 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     public void onBackPressed() {
         if (drawerOpened) { closeDrawer(); return; }
+        if (longPressing) { stopLongPress(); return; }
+        if (episodeSwiping) { finishSwipe(false); return; }
         if (seeking) { finishSeek(false); return; }
         exitToHome();
     }
@@ -1002,6 +1115,7 @@ public class PlayerActivity extends AppCompatActivity {
         super.onPause();
         // 切到后台 / 锁屏：自动暂停，别只闻其声；回到前台保持暂停（双击或点播放继续）
         stopLongPress();
+        if (episodeSwiping) finishSwipe(false);
         if (player != null && !ended && player.getPlayWhenReady()) {
             player.pause();
             showTip("已暂停 · 双击继续", false);
