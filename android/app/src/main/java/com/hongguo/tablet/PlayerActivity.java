@@ -2,7 +2,6 @@ package com.hongguo.tablet;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -518,12 +517,13 @@ public class PlayerActivity extends AppCompatActivity {
         showTip(sUserOrientation == 1 ? "已切换为横屏" : "已切换为竖屏", true);
     }
 
-    /** 透明窗口在个别系统版本上不允许请求方向，try/catch 兜底，失败也不影响播放。 */
+    /** 屏幕方向交给下层不透明的 MainActivity 请求。
+     *  本页是 windowIsTranslucent=true 的半透明窗口，自己 setRequestedOrientation 会被
+     *  系统忽略/抛异常（"Only fullscreen opaque activities can request orientation"），
+     *  小米上还会把窗口裁成一条居中竖屏窄带、屏幕却没转，于是两侧露出首页 + 黑色圆环。
+     *  让宿主旋转后，本页作为半透明窗口跟随宿主方向并保持 match_parent 全屏，问题消失。 */
     private void applyOrientation(int mode) {
-        try {
-            if (mode == 1) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            else if (mode == 2) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-        } catch (Throwable ignore) { }
+        VideoOpenerPlugin.setHostOrientation(mode);
     }
 
     /** 长按结束 / 进后台 / 页面销毁时恢复正常速度 */
@@ -1078,6 +1078,8 @@ public class PlayerActivity extends AppCompatActivity {
      *  注意：自动连播 launchNext 里的 finish 不能走这里，否则切集会跳回浏览页。 */
     private void exitToHome() {
         sUserOrientation = 0;   // 退出播放页后，下次打开新剧重新按分辨率自动判断
+        // 方向是向宿主 MainActivity 借的，离开时还回去，否则首页会被锁在竖屏
+        VideoOpenerPlugin.setHostOrientation(0);
         VideoOpenerPlugin.notifyLeave();
         // 显式把主界面带回前台：有些启动方式下播放页是单独 task，只 finish 会直接退回桌面，
         // 看起来就像"后退手势把 APP 退掉了"。CLEAR_TOP 会复用已有的主界面实例。
@@ -1133,7 +1135,13 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         releasePlayer();
-        if (sTop == this) sTop = null;
+        // sTop == this 表示没有新播放页接管（用户真的离开 / 本页被系统回收）。
+        // 自动连播时新页 onCreate 会先把 sTop 指向自己并 finish() 旧页，
+        // 旧页销毁时 sTop 已不是自己 —— 这里归还方向不会让连播闪一下旋转。
+        if (sTop == this) {
+            sTop = null;
+            VideoOpenerPlugin.setHostOrientation(0);
+        }
         super.onDestroy();
     }
 

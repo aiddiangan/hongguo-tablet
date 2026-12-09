@@ -78,6 +78,32 @@ public class VideoOpenerPlugin extends Plugin {
         p.getActivity().runOnUiThread(() -> p.notifyListeners("leave", new JSObject()));
     }
 
+    /** 屏幕方向必须由下面那层「不透明、全屏」的宿主 MainActivity 来请求。
+     *  PlayerActivity 是 windowIsTranslucent=true 的半透明窗口：Android 8.0+ 明确禁止
+     *  translucent/floating Activity 请求方向（抛 "Only fullscreen opaque activities can
+     *  request orientation"），部分系统则会把它按目标方向裁成一条居中的竖屏窄窗口，
+     *  而屏幕并没真正旋转 —— 于是两侧露出下面的首页，还叠着卡住的旋转动画。
+     *  让宿主请求方向后，整个屏幕真正旋转，半透明窗口跟随宿主方向
+     *  并保持 match_parent 全屏，就不会再有窄条/透底。
+     *  mode: 1=横屏 2=竖屏 0=恢复跟随系统（退出播放页时用）。 */
+    static void setHostOrientation(final int mode) {
+        final VideoOpenerPlugin p = instance;
+        if (p == null) return;
+        final android.app.Activity host = p.getActivity();
+        if (host == null) return;
+        host.runOnUiThread(() -> {
+            try {
+                if (mode == 1) {
+                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else if (mode == 2) {
+                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+                } else {
+                    host.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+            } catch (Throwable ignore) { }
+        });
+    }
+
     /** JS 预下载完下一集后调用：登记「这集已经写好，播完直接切」 */
     @PluginMethod
     public void armNext(PluginCall call) {

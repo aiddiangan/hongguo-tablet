@@ -39,6 +39,17 @@ button { cursor: pointer; }
 .app-nav button:disabled { opacity: 0.4; }
 .app-main { padding: 16px 20px; }
 
+/* 原生播放页是半透明窗口（为了播放期间 WebView 的 JS 不挂起、能自动连播）。
+   播放页真正起来后把宿主页面压成纯黑：这样系统旋转过渡、或窗口尚未铺满的
+   短暂帧里透出来的也是黑边，而不是首页的导航和卡片（"第一次竖屏露底"）。 */
+body.native-playing { background: #000 !important; }
+/* 纯黑全屏遮罩：不隐藏任何 DOM，WebView 里的下载/预下载、事件监听照常运行，
+   只是把宿主页面盖成纯黑，避免旋转过渡帧露出首页导航和卡片。 */
+.native-backdrop {
+  position: fixed; inset: 0; z-index: 9999;
+  background: #000; pointer-events: none;
+}
+
 .page-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 .page-head h2, .page-head h3 { margin: 0; font-size: 20px; }
 .muted { color: var(--muted); font-size: 13px; }

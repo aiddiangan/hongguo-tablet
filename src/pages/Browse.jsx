@@ -47,11 +47,6 @@ export default function Browse({ onPlay }) {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <h2>浏览</h2>
-        {results.length > 0 && <span className="muted">共 {results.length} 部</span>}
-      </div>
-
       <div className="cat-tabs">
         {(categories.length ? categories : [{ slug: 'real-drama', label: '真人剧' }]).map(c => (
           <button key={c.slug}

@@ -3,21 +3,35 @@ import Browse from './pages/Browse.jsx';
 import Search from './pages/Search.jsx';
 import History from './pages/History.jsx';
 import Player from './pages/Player.jsx';
-import { onLeave } from './video-opener.js';
+import { onLeave, onPlaying } from './video-opener.js';
 
 export default function App() {
   const [tab, setTab] = useState('browse');
   const [playing, setPlaying] = useState(null); // { seriesId, episodes, startIndex, cover, title, badge, episodeCount }
+  const [nativePlaying, setNativePlaying] = useState(false);
 
   // 原生播放页被用户退出（系统侧滑返回手势 / 返回键 / 左上角返回）时，
   // 回到首页「浏览」；否则 WebView 还停在黑底的播放 tab，再按返回就退出 APP 了。
   useEffect(() => {
-    let handle = null;
+    let hLeave = null, hPlaying = null;
     try {
-      handle = onLeave(() => setTab('browse'));
+      hLeave = onLeave(() => { setNativePlaying(false); setTab('browse'); });
     } catch (_) { /* 非原生环境忽略 */ }
-    return () => { if (handle && handle.remove) handle.remove(); };
+    try {
+      // 播放页是半透明窗口，起来后把宿主页面压成纯黑：屏幕旋转过渡、
+      // 或窗口尚未铺满的短暂帧里，露出的也只会是黑边而不是首页卡片。
+      hPlaying = onPlaying(() => setNativePlaying(true));
+    } catch (_) { /* 非原生环境忽略 */ }
+    return () => {
+      if (hLeave && hLeave.remove) hLeave.remove();
+      if (hPlaying && hPlaying.remove) hPlaying.remove();
+    };
   }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('native-playing', nativePlaying);
+    return () => document.body.classList.remove('native-playing');
+  }, [nativePlaying]);
 
   const openPlayer = useCallback((seriesId, episodes, startIndex, meta = {}) => {
     setPlaying({
@@ -53,6 +67,7 @@ export default function App() {
         {tab === 'history' && <History onPlay={openPlayer} onGoBrowse={() => setTab('browse')} />}
         {tab === 'player' && <Player session={playing} onBack={backFromPlayer} />}
       </main>
+      {nativePlaying && <div className="native-backdrop" aria-hidden="true" />}
     </div>
   );
 }
