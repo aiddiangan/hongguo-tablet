@@ -57,7 +57,6 @@ export default function App() {
           <button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>浏览</button>
           <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>搜索</button>
           <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>历史</button>
-          <button className={tab === 'player' ? 'active' : ''} onClick={() => setTab('player')} disabled={!playing}>播放</button>
         </nav>
       </header>
 
