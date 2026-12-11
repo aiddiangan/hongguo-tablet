@@ -139,8 +139,6 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean released = false;
     private boolean drawerOpened = false;
     private boolean picking = false;
-    /** 回到前台后需重新绑定 Surface：TextureView 在后台被销毁重建，暂停态不会自动出画。 */
-    private boolean pausedByBackground = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,9 +256,6 @@ public class PlayerActivity extends AppCompatActivity {
             if (gestureDetector != null && !drawerOpened) gestureDetector.onTouchEvent(ev);
             int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                // 用户主动操作：撤销回前台的自动重绑定，绝不与手势/双击打架
-                pausedByBackground = false;
-                handler.removeCallbacks(rebindPausedFrame);
                 touchDownX = ev.getX();
                 touchDownY = ev.getY();
                 swipeTargetIndex = 0;
@@ -1246,32 +1241,11 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        // 切到后台 / 锁屏：自动暂停，别只闻其声；回到前台保持暂停（双击或点播放继续）
+        // 切后台不再暂停播放：保持和原来一样继续播放。
+        // 只清理手势的临时状态，避免长按倍速/上下滑在后台残留。
         stopLongPress();
         if (episodeSwiping) finishSwipe(false);
-        if (player != null && !ended) {
-            if (player.getPlayWhenReady()) {
-                player.pause();
-                showTip("已暂停 · 双击继续", false);
-            }
-            // 无论是否本页暂停的，Surface 都会被销毁，回前台都要强制重绘一帧
-            pausedByBackground = true;
-        }
     }
-
-    /** 切后台暂停时 TextureView 的 Surface 会被销毁；回前台重建后 ExoPlayer 在暂停态
-     *  不会主动往新 Surface 送帧 → 黑屏（进度还在，双击又能播）。
-     *  修法：把 player 从 PlayerView 上摘下再挂回去，触发它重新绑定新 Surface 并渲染当前帧。
-     *  不用 seek（暂停态 seek 到当前位置是 no-op，且时机不对会把解码器卡死）；
-     *  位置不变、播放/暂停状态不变。用户一旦碰屏幕会撤销本任务，绝不与手势打架。 */
-    private final Runnable rebindPausedFrame = () -> {
-        if (released || ended || sTop != PlayerActivity.this || player == null || !pausedByBackground) return;
-        try {
-            playerView.setPlayer(null);
-            playerView.setPlayer(player);
-        } catch (Throwable ignore) { }
-        pausedByBackground = false;
-    };
 
     @Override
     protected void onResume() {
@@ -1279,11 +1253,6 @@ public class PlayerActivity extends AppCompatActivity {
         hideSystemBars();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         keepWebViewAlive();
-        // 后台被暂停过：等 Surface 重建完成后重新绑定 player 出画，避免切回来黑屏
-        if (pausedByBackground) {
-            handler.removeCallbacks(rebindPausedFrame);
-            handler.postDelayed(rebindPausedFrame, 200);
-        }
     }
 
     @Override

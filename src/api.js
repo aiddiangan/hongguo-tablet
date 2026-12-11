@@ -13,7 +13,7 @@ const CATEGORIES = [
   { slug: 'real-drama', label: '真人剧' },
   { slug: 'comic-drama', label: '漫剧' },
   { slug: 'ai-drama', label: 'AI剧' },
-  { slug: 'comic', label: '漫画' },
+  { slug: 'rank', label: '榜单' },
 ];
 
 // ---------- 官网 SSR 解析 ----------
@@ -73,20 +73,6 @@ export const RANK_BOARDS = [
   { slug: 'hot-ai-drama', label: 'AI剧' },
 ];
 
-/** 从 SSR HTML 里取出某个 JSON 字符串字段（值是转义过的 JSON），返回解析后的对象 */
-function extractJsonField(html, key) {
-  const marker = '"' + key + '":"';
-  const start = html.indexOf(marker);
-  if (start < 0) return null;
-  let i = start + marker.length, out = '';
-  for (; i < html.length; i++) {
-    const ch = html[i];
-    if (ch === '"' && html[i - 1] !== '\\') break;
-    out += ch;
-  }
-  try { return JSON.parse(JSON.parse('"' + out + '"')); } catch (_) { return null; }
-}
-
 /** 榜单：/rank/{board} 的 SSR content.rankList（content 是内嵌 JSON 对象，不是字符串） */
 export async function getRankList(board = 'hot-drama') {
   const html = await fetchHtml(`${SITE}/rank/${board}`);
@@ -122,28 +108,6 @@ export async function getRankList(board = 'hot-drama') {
       rank: Number(r.rank) || 0,
       tags: (r.tags || []).slice(0, 4),
     })).filter(x => x.series_id),
-  };
-}
-
-/** 漫画图片：/comic/{seriesId} 的 SSR content.chapter_info_list。
- *  返回 { chapters: [{ vid, index, images:[{url,width,height}] }] }
- *  vid：可选，请求指定话（服务端支持时按 vid 返回对应话，否则默认当前话） */
-export async function getComicChapters(seriesId, vid = '') {
-  const q = vid ? `?vid=${encodeURIComponent(vid)}` : '';
-  const html = await fetchHtml(`${SITE}/comic/${seriesId}${q}`);
-  const content = extractJsonField(html, 'content');
-  const chapters = (content && content.chapter_info_list) || [];
-  return {
-    chapters: chapters.map((c, i) => ({
-      vid: String(c.item_id || ''),
-      index: i + 1,
-      title: c.title || c.chapter_name || '',
-      images: (c.pic_list || []).map(p => ({
-        url: String(p.pic_url || p.low_pic_url || '').replace(/\\\//g, '/'),
-        width: Number(p.width) || 0,
-        height: Number(p.height) || 0,
-      })).filter(x => x.url),
-    })).filter(x => x.images.length),
   };
 }
 

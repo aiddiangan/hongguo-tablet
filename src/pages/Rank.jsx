@@ -30,7 +30,6 @@ export default function Rank({ onPlay }) {
         cover: item.cover || '',
         title: item.series_title || data.series_title || '',
         badge: label === '全部' ? '榜单' : label,
-        isComic: board === 'hot-comic-drama',
         episodeCount: Number(data.total) || (data.episodes || []).length || Number(item.episode_count) || 0,
       });
     } catch (e) {

@@ -2,9 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import Browse from './pages/Browse.jsx';
 import Search from './pages/Search.jsx';
 import History from './pages/History.jsx';
-import Rank from './pages/Rank.jsx';
 import Player from './pages/Player.jsx';
-import ComicReader from './pages/ComicReader.jsx';
 import { onLeave, onPlaying } from './video-opener.js';
 import appIcon from './assets/app-icon.png';
 
@@ -42,11 +40,9 @@ export default function App() {
       seriesTitle: meta.title || '',
       cover: meta.cover || '',
       badge: meta.badge || '',
-      isComic: !!meta.isComic,
       episodeCount: meta.episodeCount || 0,
     });
-    // 漫画走图片阅读页（上下滑长图），不走视频播放器
-    setTab(meta.isComic ? 'comic' : 'player');
+    setTab('player');
   }, []);
 
   const backFromPlayer = useCallback(() => setTab('browse'), []);
@@ -60,7 +56,6 @@ export default function App() {
         </div>
         <nav className="app-nav">
           <button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>浏览</button>
-          <button className={tab === 'rank' ? 'active' : ''} onClick={() => setTab('rank')}>榜单</button>
           <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>搜索</button>
           <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>历史</button>
         </nav>
@@ -68,10 +63,8 @@ export default function App() {
 
       <main className="app-main">
         {tab === 'browse' && <Browse onPlay={openPlayer} />}
-        {tab === 'rank' && <Rank onPlay={openPlayer} />}
         {tab === 'search' && <Search onPlay={openPlayer} />}
         {tab === 'history' && <History onPlay={openPlayer} onGoBrowse={() => setTab('browse')} />}
-        {tab === 'comic' && <ComicReader session={playing} onBack={backFromPlayer} onPlay={openPlayer} />}
         {tab === 'player' && <Player session={playing} onBack={backFromPlayer} />}
       </main>
       {nativePlaying && <div className="native-backdrop" aria-hidden="true" />}
