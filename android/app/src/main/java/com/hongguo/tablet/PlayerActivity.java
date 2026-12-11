@@ -956,7 +956,8 @@ public class PlayerActivity extends AppCompatActivity {
         return (total > 0 && index > 1) ? index - 1 : 0;
     }
 
-    /** 纵向滑动为主时进入切集模式：上滑=上一集，下滑=下一集（按用户要求）。 */
+    /** 纵向滑动为主时进入切集模式：上滑=下一集，下滑=上一集（按用户要求）。
+     *  只在画面中间的"有效区"内响应，避开顶部返回栏、底部进度条/按钮和左右系统手势边缘。 */
     private boolean onEpisodeSwipe(MotionEvent e1, MotionEvent e2) {
         if (drawerOpened || longPressing || seeking || player == null || ended
                 || e1 == null || e2 == null) return false;
@@ -966,9 +967,12 @@ public class PlayerActivity extends AppCompatActivity {
         if (!episodeSwiping) {
             if (Math.abs(dy) < dp(28) || Math.abs(dy) < Math.abs(dx) * 1.15f) return false;
             float w = playerView.getWidth(), h = playerView.getHeight();
-            // 左右边缘留给系统返回手势；顶部留白避开返回栏
-            if (w > 0 && (e1.getX() < dp(28) || e1.getX() > w - dp(28))) return false;
-            if (h > 0 && e1.getY() < h * 0.10f) return false;
+            // 有效区（对应画面主体）：左右各留 12%、顶部 10%、底部 14%，避免边界误触
+            if (w > 0) {
+                float marginX = Math.max(dp(28), w * 0.12f);
+                if (e1.getX() < marginX || e1.getX() > w - marginX) return false;
+            }
+            if (h > 0 && (e1.getY() < h * 0.10f || e1.getY() > h * 0.86f)) return false;
             episodeSwiping = true;
             handler.removeCallbacks(hideSwipeBox);
             playerView.hideController();
@@ -979,14 +983,14 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void updateSwipePreview(float dy) {
-        boolean up = dy < 0;                       // 手指向上滑
-        int target = up ? prevIndex() : nextIndex();
-        swipeIsPrev = up;
+        boolean up = dy < 0;                       // 手指向上滑 → 下一集
+        int target = up ? nextIndex() : prevIndex();
+        swipeIsPrev = !up;
         swipeTargetIndex = target;
         if (target <= 0) {
-            showSwipeTip(up ? "已经是第一集" : "已经是最后一集");
+            showSwipeTip(swipeIsPrev ? "已经是第一集" : "已经是最后一集");
         } else {
-            showSwipeTip((up ? "↑ 松手看上一集" : "↓ 松手看下一集") + "   第 " + target + " 集");
+            showSwipeTip((up ? "↑ 松手看下一集" : "↓ 松手看上一集") + "   第 " + target + " 集");
         }
     }
 
