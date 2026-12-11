@@ -67,9 +67,10 @@ export default function History({ onPlay, onGoBrowse }) {
       cover: h.cover || '',
       title: h.title || '',
       badge: h.badge || '',
+      isComic: !!h.isComic,
       episodeCount: total,
     });
-    recordHistory({ seriesId: h.seriesId, episodes, total, current: start });
+    recordHistory({ seriesId: h.seriesId, episodes, total, current: start, isComic: !!h.isComic });
     // 4 秒后再刷新分集缓存（追更剧用），避开起播时的接口与下载，不阻塞画面
     setTimeout(() => {
       getEpisodes(h.seriesId).then(data => {

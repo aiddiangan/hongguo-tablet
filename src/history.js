@@ -36,6 +36,7 @@ export function recordHistory(entry) {
     title: entry.title || old.title || '',
     cover: entry.cover || old.cover || '',
     badge: entry.badge || old.badge || '',
+    isComic: entry.isComic != null ? !!entry.isComic : !!old.isComic,
     total: Number(entry.total || old.total || 0) || 0,
     current: Number(entry.current || old.current || 0) || 0,
     episodes: Array.isArray(entry.episodes) && entry.episodes.length

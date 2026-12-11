@@ -38,6 +38,7 @@ export default function Browse({ onPlay }) {
         cover: item.cover || '',
         title: item.series_title || data.series_title || '',
         badge: catLabel,
+        isComic: category === 'comic' || data.content_type === '1005',
         episodeCount: Number(data.total) || (data.episodes || []).length || Number(item.episode_count) || 0,
       });
     } catch (e) {
