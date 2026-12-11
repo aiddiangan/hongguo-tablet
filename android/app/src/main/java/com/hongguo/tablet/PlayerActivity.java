@@ -139,6 +139,9 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean released = false;
     private boolean drawerOpened = false;
     private boolean picking = false;
+    /** 回到前台后强制重绘一帧：TextureView 的 Surface 在后台被销毁重建，暂停态不会自动出画。 */
+    private boolean pausedByBackground = false;
+    private int redrawTries = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -967,12 +970,12 @@ public class PlayerActivity extends AppCompatActivity {
         if (!episodeSwiping) {
             if (Math.abs(dy) < dp(28) || Math.abs(dy) < Math.abs(dx) * 1.15f) return false;
             float w = playerView.getWidth(), h = playerView.getHeight();
-            // 有效区（对应画面主体）：左右各留 12%、顶部 10%、底部 14%，避免边界误触
+            // 有效区（对应画面主体）：左右各留 15%、顶部 10%、底部 18%，避免边界误触
             if (w > 0) {
-                float marginX = Math.max(dp(28), w * 0.12f);
+                float marginX = Math.max(dp(28), w * 0.15f);
                 if (e1.getX() < marginX || e1.getX() > w - marginX) return false;
             }
-            if (h > 0 && (e1.getY() < h * 0.10f || e1.getY() > h * 0.86f)) return false;
+            if (h > 0 && (e1.getY() < h * 0.10f || e1.getY() > h * 0.82f)) return false;
             episodeSwiping = true;
             handler.removeCallbacks(hideSwipeBox);
             playerView.hideController();
@@ -1244,11 +1247,28 @@ public class PlayerActivity extends AppCompatActivity {
         // 切到后台 / 锁屏：自动暂停，别只闻其声；回到前台保持暂停（双击或点播放继续）
         stopLongPress();
         if (episodeSwiping) finishSwipe(false);
-        if (player != null && !ended && player.getPlayWhenReady()) {
-            player.pause();
-            showTip("已暂停 · 双击继续", false);
+        if (player != null && !ended) {
+            if (player.getPlayWhenReady()) {
+                player.pause();
+                showTip("已暂停 · 双击继续", false);
+            }
+            // 无论是否本页暂停的，Surface 都会被销毁，回前台都要强制重绘一帧
+            pausedByBackground = true;
         }
     }
+
+    /** 切后台暂停时 TextureView 的 Surface 会被销毁；回前台重建后 ExoPlayer 在暂停态
+     *  不会主动送帧 → 黑屏（进度还在，双击又能播）。seek 到当前位置强制解码并渲染一帧，
+     *  位置不变、仍保持暂停。反复重试几次以覆盖部分 ROM 重建较慢的情况。 */
+    private final Runnable redrawPausedFrame = () -> {
+        if (released || ended || sTop != PlayerActivity.this || player == null || !pausedByBackground) return;
+        if (player.getPlaybackState() == Player.STATE_READY) {
+            player.seekTo(player.getCurrentPosition());
+            pausedByBackground = false;
+            return;
+        }
+        if (++redrawTries <= 8) handler.postDelayed(redrawPausedFrame, 100);   // 最多再等 ~0.8s 等就绪
+    };
 
     @Override
     protected void onResume() {
@@ -1256,6 +1276,12 @@ public class PlayerActivity extends AppCompatActivity {
         hideSystemBars();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         keepWebViewAlive();
+        // 后台被暂停过：等 Surface 重建后强制刷一帧，避免切回来黑屏
+        if (pausedByBackground) {
+            handler.removeCallbacks(redrawPausedFrame);
+            redrawTries = 0;
+            handler.postDelayed(redrawPausedFrame, 120);
+        }
     }
 
     @Override
