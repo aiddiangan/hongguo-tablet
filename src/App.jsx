@@ -4,6 +4,7 @@ import Search from './pages/Search.jsx';
 import History from './pages/History.jsx';
 import Player from './pages/Player.jsx';
 import { onLeave, onPlaying } from './video-opener.js';
+import appIcon from './assets/app-icon.png';
 
 export default function App() {
   const [tab, setTab] = useState('browse');
@@ -50,7 +51,7 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="brand" onClick={() => setTab('browse')}>
-          <span className="brand-mark">绿</span>
+          <img className="brand-mark" src={appIcon} alt="绿果叶子" />
           <span>绿果叶子</span>
         </div>
         <nav className="app-nav">

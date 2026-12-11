@@ -1260,7 +1260,9 @@ public class PlayerActivity extends AppCompatActivity {
     /** 切后台暂停时 TextureView 的 Surface 会被销毁；回前台重建后 ExoPlayer 在暂停态
      *  不会主动送帧 → 黑屏（进度还在，双击又能播）。seek 到当前位置强制解码并渲染一帧，
      *  位置不变、仍保持暂停。反复重试几次以覆盖部分 ROM 重建较慢的情况。 */
-    private final Runnable redrawPausedFrame = () -> {
+    private final Runnable redrawPausedFrame = this::redrawPausedFrameTick;
+
+    private void redrawPausedFrameTick() {
         if (released || ended || sTop != PlayerActivity.this || player == null || !pausedByBackground) return;
         if (player.getPlaybackState() == Player.STATE_READY) {
             player.seekTo(player.getCurrentPosition());
@@ -1268,7 +1270,7 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
         if (++redrawTries <= 8) handler.postDelayed(redrawPausedFrame, 100);   // 最多再等 ~0.8s 等就绪
-    };
+    }
 
     @Override
     protected void onResume() {
