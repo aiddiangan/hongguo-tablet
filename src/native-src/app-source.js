@@ -54,8 +54,8 @@ const DEVICE = {
     update_version_code: '71332', host_abi: 'arm64-v8a', dragon_device_type: 'phone', pv_player: '71332',
     compliance_status: '0', need_personal_recommend: '1', player_so_load: '1', is_android_pad_screen: '0',
 };
-const PLAYBACK_DEVICE = { ...DEVICE, version_code: '74332', version_name: '7.4.3.32',
-    manifest_version_code: '74332', update_version_code: '74332', pv_player: '74332' };
+const PLAYBACK_DEVICE = { ...DEVICE, version_code: '74732', version_name: '7.4.7.32',
+    manifest_version_code: '74732', update_version_code: '74732', pv_player: '74732' };
 const PLAYBACK_UA = VIDEO_UA.replace(DEVICE.version_code, PLAYBACK_DEVICE.version_code);
 
 function beginPlaybackV8Probe() {
@@ -145,9 +145,10 @@ function signedRoute(base, values, body, route = {}, { field21, method = 'POST' 
                 ...(body ? { 'Content-Type': 'application/json; charset=UTF-8', 'Content-Encoding': 'gzip' } : {}) },
         };
     }
+    // V5 签名器已改为内置 profile（74732/字段21=369），不再接受 field21 覆盖。
+    // 不传 field21/profileId 即使用默认的 MODEL_PROFILE。
     const signed = signPlaybackV5({
         base: route.url || base, values: profile, body, now: Date.now(),
-        ...(field21 != null ? { field21 } : {}), ...(route.field21 != null ? { field21: route.field21 } : {}),
     });
     return {
         ...signed, body, method, headers: { ...signed.headers,
@@ -257,9 +258,9 @@ function playbackRequest(payload, identity, videoId = '', routeId = 'legacy') {
     const route = { ...(routeId === 'legacy' ? { auth: 'player' } : {}), ...(sourcePolicy.route(routeId) || {}) };
     const body = gzipSync(Buffer.from(payload));
     const values = videoId
-        ? { aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+        ? { aid: '8662', app_name: 'novelread', version_code: '74732', version_name: '7.4.7.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
-            update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }
+            update_version_code: '74732', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }
         : { ...PLAYBACK_DEVICE, ...identity };
     const base = videoId
         ? (routeId === 'player_a' ? PLAYER_API.replace('sinfonlineb.', 'sinfonlinea.') : PLAYER_API)
@@ -277,9 +278,9 @@ function playbackModelRequest(identity, videoId, base, contentType = '1004', rou
         video_id: String(videoId),
     }, route.body));
     const body = gzipSync(Buffer.from(payload));
-    return signedRoute(base, { aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+    return signedRoute(base, { aid: '8662', app_name: 'novelread', version_code: '74732', version_name: '7.4.7.32',
         channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10', os_version: '12',
-        update_version_code: '74332', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }, body, route);
+        update_version_code: '74732', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }, body, route);
 }
 
 function preloadRequest(identity, videoId, contentType = '1004', routeId = 'preload_current') {
@@ -294,8 +295,8 @@ function preloadRequest(identity, videoId, contentType = '1004', routeId = 'prel
     }, route.body));
     const body = gzipSync(Buffer.from(payload));
     return signedRoute(PRELOAD_API, {
-            aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
-            update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
+            aid: '8662', app_name: 'novelread', version_code: '74732', version_name: '7.4.7.32',
+            update_version_code: '74732', manifest_version_code: '74732', os: 'android', ssmix: 'a',
             channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
             device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
             host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
@@ -306,9 +307,9 @@ function videoTabRequest(identity, videoId, routeId = 'video_tab') {
     // video_tab belongs to the player family; generic Argus/Ladon signing is rejected with an empty body.
     const route = sourcePolicy.route(routeId) || {};
     const signed = signedRoute(VIDEO_TAB_API, {
-            aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
+            aid: '8662', app_name: 'novelread', version_code: '74732', version_name: '7.4.7.32',
             channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
-            os_version: '12', update_version_code: '74332',
+            os_version: '12', update_version_code: '74732',
             iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
             video_id: String(videoId), video_id_type: '0', device_level: '1',
             need_all_video_definition: '1', need_mp4_align: '0', use_os_player: '0',
@@ -944,8 +945,8 @@ function videoDetailRequest(identity, seriesId) {
     });
     const body = gzipSync(Buffer.from(payload));
     return signedRoute(VIDEO_DETAIL_API, {
-        aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
-        update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
+        aid: '8662', app_name: 'novelread', version_code: '74732', version_name: '7.4.7.32',
+        update_version_code: '74732', manifest_version_code: '74732', os: 'android', ssmix: 'a',
         channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
         device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
         host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,

@@ -2756,6 +2756,387 @@ var require_playback_signature = __commonJS({
   }
 });
 
+// src/native-src/playback-profiles.js
+var require_playback_profiles = __commonJS({
+  "src/native-src/playback-profiles.js"(exports2, module2) {
+    function freeze(value) {
+      for (const item of Object.values(value)) if (item && typeof item === "object") freeze(item);
+      return Object.freeze(value);
+    }
+    var MODEL_PROFILE = freeze({
+      id: "hongguo-app-74732-medusa369-v1",
+      version: "2026-12-03.1",
+      schema: 1,
+      evidence: { document: "docs/playback-source-2026-12-03.md", date: "2026-12-03", scope: "source-and-media" },
+      app: {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74732",
+        version_name: "7.4.7.32",
+        update_version_code: "74732",
+        manifest_version_code: "74732",
+        os: "android",
+        ssmix: "a",
+        channel: "update_64",
+        device_platform: "android",
+        device_type: "25053RT47C",
+        device_brand: "Redmi",
+        os_version: "16",
+        os_api: "36",
+        ac: "wifi",
+        language: "zh",
+        host_abi: "arm64-v8a"
+      },
+      userAgent: "com.phoenix.read/74732 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)",
+      signature: { scheme: "helios-medusa-v5", medusaField21: 369 },
+      headers: { Accept: "application/json", "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" },
+      routes: [
+        { id: "preload-primary", endpoint: "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1", method: "POST", evidence: "release-6.28" },
+        { id: "preload-alternate", endpoint: "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/preload/v1", method: "POST", evidence: "release-6.28-compatibility" },
+        { id: "video-tab", endpoint: "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/", method: "GET", evidence: "upstream-7.7-compatibility" }
+      ],
+      body: {
+        biz_param: {
+          detail_page_version: 0,
+          device_level: 2,
+          disable_digg_stat: false,
+          disable_video_relate_book: false,
+          need_all_video_definition: true,
+          need_mp4_align: false,
+          use_os_player: false,
+          use_server_dns: false,
+          video_platform: 1024
+        },
+        dr_scene: "preload"
+      },
+      tabQuery: {
+        video_id_type: "0",
+        device_level: "1",
+        need_all_video_definition: "1",
+        need_mp4_align: "0",
+        use_os_player: "0",
+        video_platform: "1024",
+        source: "0",
+        from_video_id: ""
+      },
+      timeout: { totalMs: 28e3, modelTotalMs: 2e4, requestMs: 12e3, registrationMs: 8e3, minimumRouteMs: 1e3 },
+      recovery: { maxNetworkRetries: 1, maxDeviceRefreshes: 1, retryDelayMs: 250, pacingMs: 1e3 }
+    });
+    var COMPAT_MODEL_DEVICE_LEVEL = 4;
+    var UPSTREAM_PLAYBACK_PROFILE = freeze({
+      id: "hongguo-app-74332-medusa377-upstream-v8.3",
+      version: "2026-11-25.2",
+      schema: 1,
+      evidence: {
+        repository: "jackotom/hongguo-drama",
+        tag: "v8.3",
+        commit: "f31d87437a77e9b1b3fa8dfd81c9cecee52296eb",
+        date: "2026-11-25",
+        scope: "source-only",
+        mediaVerified: false,
+        groupedRoute: {
+          repository: "beilunyang/openhongguo",
+          pullRequest: 17,
+          commit: "068831a1a04ba6ae2f496fef07362f71bdca2d5b",
+          scope: "source-only",
+          mediaVerified: false
+        }
+      },
+      app: {
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "74332",
+        version_name: "7.4.3.32",
+        channel: "vivo_8662_64",
+        device_platform: "android",
+        device_type: "PGT-AN10",
+        os_version: "12",
+        update_version_code: "74332"
+      },
+      userAgent: "okhttp/4.12.0",
+      signature: { scheme: "helios-medusa-v5", medusaField21: 377 },
+      headers: { Accept: "application/json", "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" },
+      routes: [
+        { id: "upstream-grouped-b", endpoint: "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/", method: "POST", kind: "player" },
+        { id: "upstream-player-b", endpoint: "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1", method: "POST", kind: "player" },
+        { id: "upstream-player-a", endpoint: "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1", method: "POST", kind: "player" },
+        { id: "upstream-model-a", endpoint: "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/", method: "POST", kind: "model" },
+        { id: "upstream-model-c", endpoint: "https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/", method: "POST", kind: "model" }
+      ],
+      playerBody: {
+        biz_param: {
+          detail_page_version: 0,
+          device_level: 1,
+          disable_digg_stat: false,
+          disable_video_relate_book: false,
+          need_all_video_definition: true,
+          need_mp4_align: false,
+          use_os_player: false,
+          use_server_dns: false,
+          video_platform: 1024
+        },
+        dr_scene: "player"
+      },
+      modelBody: {
+        biz_param: {
+          detail_page_version: 0,
+          device_level: 3,
+          disable_digg_stat: false,
+          from_video_id: "",
+          need_all_video_definition: true,
+          need_mp4_align: false,
+          source: 9,
+          use_os_player: false,
+          use_server_dns: false,
+          video_platform: 3
+        }
+      }
+    });
+    var VIDEO_MODEL_PROFILE = freeze({
+      id: "hongguo-app-74732-video-model-v1",
+      version: "2026-12-03.1",
+      schema: 1,
+      evidence: { document: "docs/playback-source-2026-12-03.md", date: "2026-12-03", scope: "source-and-media" },
+      app: MODEL_PROFILE.app,
+      userAgent: MODEL_PROFILE.userAgent,
+      signature: MODEL_PROFILE.signature,
+      headers: MODEL_PROFILE.headers,
+      routes: [{
+        id: "app-video-model",
+        endpoint: "https://reading.snssdk.com/novel/player/video_model/v1/",
+        method: "POST",
+        kind: "video-model"
+      }],
+      body: {
+        video_id_type: 0,
+        device_level: 4,
+        need_all_video_definition: true,
+        need_mp4_align: false,
+        use_os_player: false,
+        video_platform: 1024,
+        source: 4,
+        from_video_id: ""
+      },
+      timeout: MODEL_PROFILE.timeout,
+      recovery: MODEL_PROFILE.recovery
+    });
+    var signingProfiles = new Map([MODEL_PROFILE, UPSTREAM_PLAYBACK_PROFILE, VIDEO_MODEL_PROFILE].map((profile) => [profile.id, profile]));
+    var routeProfiles = new Map([MODEL_PROFILE, UPSTREAM_PLAYBACK_PROFILE, VIDEO_MODEL_PROFILE].flatMap((profile) => profile.routes.map((route) => [route.id, profile])));
+    function getPlaybackSigningProfile(profileId = MODEL_PROFILE.id) {
+      const profile = typeof profileId === "string" ? signingProfiles.get(profileId) : void 0;
+      if (!profile) throw new TypeError("Unknown bundled playback signing profile");
+      return profile;
+    }
+    function getPlaybackRouteProfile(routeId) {
+      const profile = typeof routeId === "string" ? routeProfiles.get(routeId) : void 0;
+      if (!profile) throw new TypeError("Unknown bundled playback route");
+      return profile;
+    }
+    var LEGACY_PLAYBACK = freeze({
+      // The legacy request format is retained for reproducible protocol tests, never
+      // selected live after the 6.28 rejection test. A separate V5 candidate can
+      // share this endpoint without enabling the legacy format or signer.
+      endpoint: "https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/v1/",
+      medusaField21: 312,
+      argusField21: 738,
+      baseDevice: {
+        ac: "wifi",
+        channel: "update_64",
+        aid: "8662",
+        app_name: "novelread",
+        version_code: "71332",
+        version_name: "7.1.3.32",
+        device_platform: "android",
+        os: "android",
+        ssmix: "a",
+        device_type: "25053RT47C",
+        device_brand: "Redmi",
+        language: "zh",
+        os_api: "36",
+        os_version: "16",
+        manifest_version_code: "71332",
+        resolution: "1280*2772",
+        dpi: "520",
+        update_version_code: "71332",
+        host_abi: "arm64-v8a",
+        dragon_device_type: "phone",
+        pv_player: "71332",
+        compliance_status: "0",
+        need_personal_recommend: "1",
+        player_so_load: "1",
+        is_android_pad_screen: "0"
+      },
+      playbackDevice: { version_code: "74332", version_name: "7.4.3.32", manifest_version_code: "74332", update_version_code: "74332", pv_player: "74332" },
+      mediaUserAgent: "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)",
+      videoUserAgent: "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)",
+      searchUserAgent: "com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)"
+    });
+    var DEVICE_REGISTRATION = freeze({
+      endpoint: "https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1",
+      headers: {
+        "User-Agent": LEGACY_PLAYBACK.searchUserAgent,
+        Accept: "application/json",
+        "Content-Type": "application/octet-stream;tt-data=a",
+        "log-encode-type": "gzip",
+        "x-ss-dp": "8662",
+        "x-vc-bdturing-sdk-version": "4.0.3.cn",
+        lc: "101",
+        "sdk-version": "2",
+        "passport-sdk-version": "5051452",
+        "x-neptune": "-8|50:51:59:30:40:47:49:39"
+      },
+      profile: {
+        display_name: "\u7EA2\u679C\u514D\u8D39\u77ED\u5267",
+        update_version_code: 73932,
+        manifest_version_code: 73932,
+        app_version_minor: "7.3.9.32",
+        aid: 8662,
+        channel: "update_64",
+        package: "com.phoenix.read",
+        app_version: "7.3.9.32",
+        version_code: 73932,
+        sdk_version: "3.7.0-rc.34-fanqie-xiaoshuo",
+        sdk_target_version: 29,
+        git_hash: "3a88f4e",
+        os: "Android",
+        os_version: "16",
+        os_api: 36,
+        device_model: "25053RT47C",
+        device_brand: "Redmi",
+        device_manufacturer: "Redmi",
+        cpu_abi: "arm64-v8a",
+        release_build: "b5e187f",
+        density_dpi: 520,
+        display_density: "mdpi",
+        resolution: "1280x2772",
+        language: "zh",
+        timezone: 8,
+        access: "wifi",
+        not_request_sender: 0,
+        carrier: "CHINA MOBILE",
+        mcc_mnc: "46000",
+        rom: "eng.root.20231116.160340",
+        rom_version: "W528JS release-keys",
+        sig_hash: "56a962410c494bbaf0b58dba20cae56f",
+        ipv6_list: [],
+        region: "CN",
+        tz_name: "Asia/Shanghai",
+        tz_offset: 28800,
+        sim_region: "cn",
+        sim_serial_number: [],
+        oaid_may_support: false,
+        device_platform: "android",
+        custom: { account_region_src: "fallback", account_region: "cn", host_bit: 64, dragon_device_type: "phone" },
+        pre_installed_channel: "",
+        is_system_app: 0,
+        sdk_flavor: "china",
+        guest_mode: 0
+      },
+      refreshCooldownMs: 6e4,
+      failureCooldownMs: 1e4
+    });
+    function compatibleProfile(value) {
+      return value?.schema === 1 && value?.signature?.scheme === "helios-medusa-v5" && value.signature.medusaField21 === 369 && value?.app?.version_code === "74732" && value.app.version_name === "7.4.7.32" && value.app.update_version_code === "74732" && value.app.manifest_version_code === "74732" && value.userAgent === MODEL_PROFILE.userAgent && value?.body?.dr_scene === "preload" && value?.body?.biz_param?.device_level === 2 && value?.headers && Object.keys(value.headers).length === Object.keys(MODEL_PROFILE.headers).length && Object.entries(MODEL_PROFILE.headers).every(([name, expected]) => value.headers[name] === expected) && value?.timeout && Object.values(value.timeout).every((timeout) => Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 3e4) && Array.isArray(value.routes) && value.routes.length === 3 && value.routes.every((route, index) => route.id === MODEL_PROFILE.routes[index].id && route.endpoint === MODEL_PROFILE.routes[index].endpoint && route.method === MODEL_PROFILE.routes[index].method);
+    }
+    function createRequestProfileManager({ profiles = [MODEL_PROFILE], activeId = MODEL_PROFILE.id, lastVerifiedId = MODEL_PROFILE.id } = {}) {
+      const registry = new Map(profiles.map((profile) => [profile.id, profile]));
+      const baseline = registry.get(lastVerifiedId);
+      if (!compatibleProfile(baseline)) throw new TypeError("A compatible, previously verified bundled profile is required");
+      let active = baseline, lastVerified = baseline, fallbackCount = 0;
+      let lastShapeFailureAt = 0, lastModelSuccessAt = 0;
+      const stats = new Map([...MODEL_PROFILE.routes, ...UPSTREAM_PLAYBACK_PROFILE.routes, ...VIDEO_MODEL_PROFILE.routes].map((route) => [route.id, { requests: 0, succeeded: 0, failed: 0, lastError: "", lastElapsedMs: 0 }]));
+      const select = (id) => {
+        const candidate = registry.get(id);
+        if (compatibleProfile(candidate)) active = candidate;
+        else {
+          active = lastVerified;
+          fallbackCount++;
+        }
+        return active;
+      };
+      select(activeId);
+      return {
+        current: () => active,
+        select,
+        record({ routeId, code = "", elapsedMs = 0, modelValid = false, at = Date.now() } = {}) {
+          const row = stats.get(routeId);
+          if (!row) return;
+          row.requests++;
+          row.lastElapsedMs = Math.min(3e4, Math.max(0, Number(elapsedMs) || 0));
+          row.lastError = [
+            "EMPTY_RESPONSE",
+            "INVALID_RESPONSE",
+            "MISSING_MODEL",
+            "BUSINESS_REJECTED",
+            "ERR_CANCELED",
+            "ERR_NETWORK",
+            "DRM_UNSUPPORTED",
+            "NO_COMPATIBLE_SOURCE",
+            "QUALITY_UNAVAILABLE",
+            "ETIMEDOUT",
+            "ECONNABORTED",
+            "ENOTFOUND",
+            "EAI_AGAIN",
+            "ECONNRESET",
+            "ECONNREFUSED",
+            "ENETUNREACH",
+            "EPIPE",
+            "DEVICE_IDENTITY_EXPIRED",
+            "SIGNATURE_INVALID",
+            "SECURITY_BLOCKED"
+          ].includes(code) || /^HTTP_[345]\d{2}$/.test(code) ? code : code ? "UNKNOWN" : "";
+          const activeRoute = active.routes.some((route) => route.id === routeId);
+          if (modelValid) {
+            row.succeeded++;
+            if (activeRoute) {
+              lastModelSuccessAt = at;
+              lastVerified = active;
+            }
+          } else {
+            row.failed++;
+            if (activeRoute && ["INVALID_RESPONSE", "MISSING_MODEL"].includes(code)) {
+              lastShapeFailureAt = at;
+              if (active !== lastVerified) {
+                active = lastVerified;
+                fallbackCount++;
+              }
+            }
+          }
+        },
+        status: () => ({
+          id: active.id,
+          version: active.version,
+          appVersion: active.app.version_name,
+          lastVerifiedId: lastVerified.id,
+          historicalVerificationDate: active.evidence.date,
+          state: lastModelSuccessAt ? "verified-this-process" : lastShapeFailureAt ? "incompatible-response" : "historically-verified",
+          fallbackCount,
+          lastShapeFailureAt,
+          lastModelSuccessAt,
+          routes: [...stats].map(([routeId, row]) => ({ routeId, ...row }))
+        })
+      };
+    }
+    var requestProfiles = createRequestProfileManager();
+    var getPlaybackProfile = () => requestProfiles.current();
+    var getPlaybackProfileStatus = () => requestProfiles.status();
+    module2.exports = {
+      MODEL_PROFILE,
+      UPSTREAM_PLAYBACK_PROFILE,
+      VIDEO_MODEL_PROFILE,
+      LEGACY_PLAYBACK,
+      DEVICE_REGISTRATION,
+      COMPAT_MODEL_DEVICE_LEVEL,
+      createRequestProfileManager,
+      getPlaybackSigningProfile,
+      getPlaybackRouteProfile,
+      getPlaybackProfile,
+      getPlaybackProfileStatus,
+      requestProfiles
+    };
+  }
+});
+
 // src/native-src/playback-v5.js
 var require_playback_v5 = __commonJS({
   "src/native-src/playback-v5.js"(exports2, module2) {
@@ -2763,14 +3144,26 @@ var require_playback_v5 = __commonJS({
     var crypto2 = (init_crypto(), __toCommonJS(crypto_exports));
     var { gunzipSync: gunzipSync3 } = (init_zlib(), __toCommonJS(zlib_exports));
     var sm32 = require_sm3();
+    var { getPlaybackSigningProfile } = require_playback_profiles();
     var PROCESS_NONCE2 = crypto2.randomBytes(18).toString("base64url");
     var PROCESS_STARTED2 = Date.now();
+    var DEVICE_TOKEN = PROCESS_NONCE2.length === 25 && PROCESS_NONCE2.startsWith("A") ? PROCESS_NONCE2 : `A${(PROCESS_NONCE2 + "AAAAAAAAAAAAAAAAAAAAAAAA").slice(0, 24)}`;
     var MAGIC = Buffer.from("2d4b4fca49750d433fb5ae2c226dcc56", "hex");
     var SIGN_KEY = Buffer.from("b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d", "hex");
     var SBOX2 = Buffer.from("53290fe9e51f316f90f74a7e034d367784ab49237cd0135cdc632c322fd3be0e2624a417ecd9151a7ff64f60730a87f9445ec6ada2f865d22b696c4188f24c0df37b75510b939f6bc2fe6883e68bc8c722181ba0bdb08c9871b50c9a16b46eea8eed20ba4b8a14e0fcf1468dbbef05a93e5a9d7dcf06898635c1fd99f5de287a80c594daaab19b6279fbd75070cb52eb2555c456e39e7839853874e2f0013ac0b64742d8ca10e4b79c955de8b843ce4ed464a6a72ed508091c92e7b3eedd1e1dd12afac321618fa3d65f9167c982f43d66a53c6a1997585b346dbf9672ff37cdbc073b2dae11453304df00815476b2a13fccdb30b957a8acafe127400248591238922563e36406d37a24100b7902a028044e218453c2a399199c9d13dc40c55ba67e502273850ebdc1a2e2188b8f2d9e3cb909b8c46a2a9f4a6dd93007eafa65b7b3a881aa908cc74f0ad76bbbb58617c37012ca05a469fd44e62eecf1e4272ce860c0ae5eadf99b20d8f0234174006f3f110d7657d01645d4eff8f71471cbfe1cb2f52648727bf3c9de55153e031b4d61757db63dbf7782eeafe9018a8891362fb14759ac32bab03b349aeb5a377c5156be4c8dfbe13a684bda39cf836697c894545fe0f2491acea9fc6252f4ff1e0fe72bd2df6e67a7f635e5bcc6d1a5dd951d89960887a18eb40c785cdb1f80ed42299333ab98cdd67f316cd54346585dccd759fb722789b08807cc0fda293f7e5e1819bb0353517020b31d3d00374952bea2c421e862040a9ec892a05b266b7a0d0cc316f483b81af39715657ffe32ad8de0c13077646035236ee5363e5f900e9a7cf850a81cd9960b6df73317226f99eaa6fff15cec34acb98246639b918ab2851466a7cdfc4ad1b52c2ae95a58d3734e47ddd5b7560193f644ef9c408b7dee39b4d6aabf4de761e3252d4c7ba3843187745d55e6a5db05d42b45caed43c0c5d0b64bfa9d94a4a9d8f2f0e1a108dcfd288fd2bc1fc7bd675412138169cb09249875ba3b68cfb11180afae104fc9789571c6dfce02413886796ae21e3c488cc21b9f423a066c2eabf98e2fdeeb5776e4f5d09a515ba58cbbab3e37b09fd4f6d9244df80512e84cd7956be301cf64f1429d58577cc241f3a2c655144f81aaf95a4e108da894b38970561ae9002619fbbac91fa922ed202bfc62cb08e0de2a7f3631435f8b47c8a3c563b4db4071ce74c46da6fa696a9e282d1e825d663b93bfd56c48dce1884bb10fccea063929f746443fd830a4232e53da21a1f2d1bdfebc3a02c10a1b8ad31d04fd616590d272ac737e98eb33af60528716bee78ec0ee8699031177277d9cff32542c67caf5f44591681335ae0e178f3409a7803db83892dde5b9b7f0c750e24aef077badd678a09b850b84ec1597e4963cb5e675df1c0d6fb618496ecd76c35c798325590c2fb27a5e", "hex");
     var HASH_TABLE = [3954593711, 128638146, 3476129727, 3759225087, 1829502207, 1513137086, 3021657656, 873991864, 4063488879, 2980414668, 3435335111, 1204935505, 3579204574, 1890078625, 1464286226, 4151247496, 738688778, 3658336976, 4223168364, 4257533696, 1753874957, 3866543782, 2362848139, 440175886, 3437801579, 1792077067, 2689738519, 3698437251, 579197809, 3585400230, 1936688720, 1700802668, 1635574438, 3827515774, 172024131, 1414414386, 2296380202, 1902910176, 1279687304, 95566771, 3788552294, 3131301048, 2922607827, 3275233872, 386070363, 4268598120, 4038381384, 1309670328, 1923797261, 650459709, 4072464630, 3025499521, 1243971549, 2352054946, 2869640070, 1029569300, 1326462516, 3548074711, 1146027798, 3943314385, 1822977902, 2640807, 137919738, 1605596550];
     var md53 = (value) => crypto2.createHash("md5").update(value).digest();
     var random32 = () => crypto2.randomBytes(4).readUInt32LE();
+    function randomRange(min, max2) {
+      const span = max2 - min + 1;
+      if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max2) || span <= 0 || span > 4294967296) {
+        throw new RangeError("randomRange: invalid bounds");
+      }
+      const limit = 4294967296 - 4294967296 % span;
+      let value = random32();
+      while (value >= limit) value = random32();
+      return min + value % span;
+    }
     var rol322 = (value, count) => (value << (count & 31) | value >>> (32 - count & 31)) >>> 0;
     var ror322 = (value, count) => rol322(value, -count);
     var u64 = (value) => BigInt.asUintN(64, value);
@@ -2798,6 +3191,11 @@ var require_playback_v5 = __commonJS({
         if (type === "sint") {
           const n = BigInt(value);
           return Buffer.concat([varint2(tag * 8), varint2(n < 0n ? -n * 2n - 1n : n * 2n)]);
+        }
+        if (type === "float") {
+          const out = Buffer.alloc(4);
+          out.writeFloatLE(Number(value));
+          return Buffer.concat([varint2(tag * 8 + 5), out]);
         }
         const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
         return bytes.length ? Buffer.concat([varint2(tag * 8 + 2), varint2(bytes.length), bytes]) : Buffer.alloc(0);
@@ -2949,25 +3347,61 @@ var require_playback_v5 = __commonJS({
       encoded[0] = (encoded[0] ^ encoded[1]) + sum & 255;
       return encoded;
     }
-    function medusa(query, f13, ts, who, field21 = 377) {
+    function medusa(query, f13, ts, who, signingProfile) {
       const flags = Buffer.alloc(8);
+      const brand = who.device_brand || "HONOR";
+      const envLaunch = randomRange(100, 120);
+      const envPid = randomRange(10001, 12e3);
       const device = proto2([
         [1, 1, "sint"],
         [2, 2, "sint"],
         [3, "8662"],
         [4, who.device_id],
-        [5, PROCESS_NONCE2],
+        [5, DEVICE_TOKEN],
         [6, "!noperm!"],
+        [7, -888888, "sint"],
+        [8, -888888, "sint"],
+        [9, 3, "sint"],
+        [10, -888888, "sint"],
+        [11, "!notset!"],
         [12, "Asia/Shanghai,8"],
         [13, "zh_CN"],
+        [14, 4, "sint"],
+        [16, 0, "float"],
+        [17, 0, "float"],
+        [18, 0, "float"],
+        [19, 0, "float"],
+        [20, 0, "float"],
+        [21, 0, "float"],
         [22, who.os_version],
+        [23, 41, "sint"],
+        [24, 36, "sint"],
         [25, PROCESS_STARTED2, "sint"],
+        [26, PROCESS_STARTED2, "sint"],
+        [27, PROCESS_STARTED2, "sint"],
+        [28, Date.now(), "sint"],
+        [29, -1, "sint"],
         [30, who.device_type],
-        [31, "HONOR"],
+        [31, brand],
         [32, who.device_type],
-        [34, "HONOR"]
+        [33, who.device_type],
+        [34, brand],
+        [35, brand],
+        [36, brand],
+        [38, 31, "sint"]
       ]);
-      const env = proto2([[6, "v04.10.03.04-bugfix"], [8, who.channel], [12, device], [14, who.version_name]]);
+      const env = proto2([
+        [1, envLaunch, "sint"],
+        [2, 247235599, "sint"],
+        [3, 247235596, "sint"],
+        [5, 7, "sint"],
+        [6, "v04.10.03.04-bugfix"],
+        [7, envPid, "sint"],
+        [8, who.channel],
+        [12, device, "message"],
+        [13, proto2([[1, ts, "sint"], [2, -2, "sint"], [4, 200, "sint"]]), "message"],
+        [14, who.version_name]
+      ]);
       const message = proto2([
         [1, MAGIC],
         [2, 5, "sint"],
@@ -2982,10 +3416,11 @@ var require_playback_v5 = __commonJS({
         [12, ts, "sint"],
         [13, f13],
         [14, query.subarray(0, 6)],
-        [15, proto2([[1, 1, "sint"], [2, 1, "sint"], [3, 1, "sint"], [5, 1, "sint"]])],
+        [15, proto2([[1, 305, "sint"], [2, 4, "sint"], [3, 694367, "sint"], [5, 1621072674, "sint"]])],
+        [16, DEVICE_TOKEN],
         [17, ts, "sint"],
         [20, "none"],
-        [21, field21, "sint"],
+        [21, signingProfile.signature.medusaField21, "sint"],
         [23, env],
         [24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}']
       ]);
@@ -3071,7 +3506,11 @@ var require_playback_v5 = __commonJS({
     }
     function signPlaybackV52(input) {
       if (!plainObject(input)) throw new TypeError("V5 signing options are required");
-      const { base, values, body, now = Date.now(), field21 = 377 } = input;
+      if (Object.hasOwn(input, "field21") || Object.hasOwn(input, "medusaField21")) {
+        throw new TypeError("V5 signing accepts bundled profile IDs, not field21 overrides");
+      }
+      const { base, values, body, now = Date.now(), profileId } = input;
+      const signingProfile = getPlaybackSigningProfile(profileId);
       if (typeof base !== "string" || base.length > 8192 || /[\s?#]/.test(base)) throw new TypeError("V5 base must be an HTTPS URL without query or fragment");
       let parsed;
       try {
@@ -3083,9 +3522,8 @@ var require_playback_v5 = __commonJS({
         throw new TypeError("V5 base must use HTTPS without credentials or a custom port");
       }
       if (!Number.isSafeInteger(now) || now < 0 || Math.floor(now / 1e3) > 2147483647) throw new RangeError("V5 now must be nonnegative integer milliseconds within signed timestamp range");
-      if (!Number.isInteger(field21) || field21 < 0 || field21 > 65535) throw new RangeError("V5 field21 must be an unsigned 16-bit integer");
       const who = validatedValues(values);
-      if (body !== null && !Buffer.isBuffer(body)) throw new TypeError("V5 body must be the original gzip Buffer");
+      if (body !== null && !Buffer.isBuffer(body)) throw new TypeError("V5 body must be the original gzip Buffer or null");
       const hasBody = body !== null;
       if (hasBody && (body.length < 18 || body.length > 2 * 1024 * 1024 || body[0] !== 31 || body[1] !== 139 || body[2] !== 8)) {
         throw new TypeError("V5 body must be a bounded gzip Buffer");
@@ -3106,13 +3544,14 @@ var require_playback_v5 = __commonJS({
         return { url: `${parsed.href}?${query}`, headers: {
           "x-khronos": String(ts),
           "x-helios": helios2(ts),
-          "x-medusa": medusa(queryHash, f13, ts, who, field21),
-          ...hasBody ? { "x-ss-stub": bodyHash.toString("hex").toUpperCase() } : {}
+          "x-medusa": medusa(queryHash, f13, ts, who, signingProfile),
+          ...hasBody ? { "x-ss-stub": bodyHash.toString("hex").toUpperCase() } : {},
+          "x-ss-req-ticket": ticket
         } };
       }
       throw new Error("Unable to select V5 playback signature branch within 1024 tickets");
     }
-    module2.exports = { signPlaybackV5: signPlaybackV52 };
+    module2.exports = { signPlaybackV5: signPlaybackV52, randomRange };
   }
 });
 
@@ -3953,11 +4392,11 @@ var DEVICE = {
 };
 var PLAYBACK_DEVICE = {
   ...DEVICE,
-  version_code: "74332",
-  version_name: "7.4.3.32",
-  manifest_version_code: "74332",
-  update_version_code: "74332",
-  pv_player: "74332"
+  version_code: "74732",
+  version_name: "7.4.7.32",
+  manifest_version_code: "74732",
+  update_version_code: "74732",
+  pv_player: "74732"
 };
 var PLAYBACK_UA = VIDEO_UA.replace(DEVICE.version_code, PLAYBACK_DEVICE.version_code);
 function beginPlaybackV8Probe() {
@@ -4079,9 +4518,7 @@ function signedRoute(base, values, body, route = {}, { field21, method = "POST" 
     base: route.url || base,
     values: profile,
     body,
-    now: Date.now(),
-    ...field21 != null ? { field21 } : {},
-    ...route.field21 != null ? { field21: route.field21 } : {}
+    now: Date.now()
   });
   return {
     ...signed,
@@ -4573,13 +5010,13 @@ function playbackRequest(payload, identity, videoId = "", routeId = "legacy") {
   const values = videoId ? {
     aid: "8662",
     app_name: "novelread",
-    version_code: "74332",
-    version_name: "7.4.3.32",
+    version_code: "74732",
+    version_name: "7.4.7.32",
     channel: "vivo_8662_64",
     device_platform: "android",
     device_type: "PGT-AN10",
     os_version: "12",
-    update_version_code: "74332",
+    update_version_code: "74732",
     iid: identity.iid,
     cdid: identity.cdid,
     device_id: identity.device_id
@@ -4609,13 +5046,13 @@ function playbackModelRequest(identity, videoId, base, contentType = "1004", rou
   return signedRoute(base, {
     aid: "8662",
     app_name: "novelread",
-    version_code: "74332",
-    version_name: "7.4.3.32",
+    version_code: "74732",
+    version_name: "7.4.7.32",
     channel: "vivo_8662_64",
     device_platform: "android",
     device_type: "PGT-AN10",
     os_version: "12",
-    update_version_code: "74332",
+    update_version_code: "74732",
     iid: identity.iid,
     cdid: identity.cdid,
     device_id: identity.device_id
@@ -4642,10 +5079,10 @@ function preloadRequest(identity, videoId, contentType = "1004", routeId = "prel
   return signedRoute(PRELOAD_API, {
     aid: "8662",
     app_name: "novelread",
-    version_code: "74532",
-    version_name: "7.4.5.32",
-    update_version_code: "74532",
-    manifest_version_code: "74532",
+    version_code: "74732",
+    version_name: "7.4.7.32",
+    update_version_code: "74732",
+    manifest_version_code: "74732",
     os: "android",
     ssmix: "a",
     channel: "update_64",
@@ -4667,13 +5104,13 @@ function videoTabRequest(identity, videoId, routeId = "video_tab") {
   const signed = signedRoute(VIDEO_TAB_API, {
     aid: "8662",
     app_name: "novelread",
-    version_code: "74332",
-    version_name: "7.4.3.32",
+    version_code: "74732",
+    version_name: "7.4.7.32",
     channel: "vivo_8662_64",
     device_platform: "android",
     device_type: "PGT-AN10",
     os_version: "12",
-    update_version_code: "74332",
+    update_version_code: "74732",
     iid: identity.iid,
     cdid: identity.cdid,
     device_id: identity.device_id,
@@ -5390,10 +5827,10 @@ function videoDetailRequest(identity, seriesId) {
   return signedRoute(VIDEO_DETAIL_API, {
     aid: "8662",
     app_name: "novelread",
-    version_code: "74532",
-    version_name: "7.4.5.32",
-    update_version_code: "74532",
-    manifest_version_code: "74532",
+    version_code: "74732",
+    version_name: "7.4.7.32",
+    update_version_code: "74732",
+    manifest_version_code: "74732",
     os: "android",
     ssmix: "a",
     channel: "update_64",
