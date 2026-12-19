@@ -4,7 +4,9 @@ import History from './History.jsx';
 import {
   getStatus, startLogin, pollLogin, cancelLogin, logout, getFollowing, getReservations,
   sendSmsCode, loginWithSms, continueSmsVerification, getFavorites, getCloudHistory,
+  startDouyinLogin, importDouyinCookies,
 } from '../account.js';
+import { openDouyinLogin, onDouyinLoginResult } from '../video-opener.js';
 
 const EMPTY_TEXT = {
   favorites: '登录后可以收藏',
@@ -119,14 +121,27 @@ export default function Mine({ onPlay, onGoBrowse }) {
   const beginQr = async () => {
     stopPoll();
     const token = ++generation.current;
-    setError(''); setQr(null); setQrStatus('正在获取登录二维码…');
+    setError(''); setQr(null); setQrStatus('');
+    if (loginMode === 'douyin') {
+      // 抖音扫码走独立 WebView：OAuth 授权链必须在浏览器里完成，
+      // 成功后原生会把 Cookie 通过 douyinLoginResult 事件回传。
+      setQrStatus('正在打开抖音授权页…');
+      try {
+        const url = startDouyinLogin();
+        await openDouyinLogin(url);
+        setQrStatus('已打开抖音授权页。请用抖音 App 扫码并在手机上同意授权。');
+      } catch (e) {
+        setQrStatus('');
+        setError(e.message || '打开抖音授权页失败，请重试');
+      }
+      return;
+    }
+    setQrStatus('正在获取登录二维码…');
     try {
       const result = await startLogin();
       if (token !== generation.current) return;
       setQr(result);
-      setQrStatus(loginMode === 'douyin'
-        ? `请用抖音 App 扫码，在手机上同意授权。二维码约 ${result.expiresIn} 秒有效。`
-        : `请用手机红果短剧 App 或抖音 App 扫码，并在手机上确认登录。二维码约 ${result.expiresIn} 秒有效。`);
+      setQrStatus(`请用手机红果短剧 App 或抖音 App 扫码，并在手机上确认登录。二维码约 ${result.expiresIn} 秒有效。`);
       pollTimer.current = setTimeout(() => poll(result.loginId, token), 1000);
     } catch (e) {
       if (token !== generation.current) return;
@@ -241,7 +256,31 @@ export default function Mine({ onPlay, onGoBrowse }) {
 
   useEffect(() => {
     checkStatus();
-    return () => { generation.current++; stopPoll(); };
+    const handleDouyin = async ({ cookie }) => {
+      stopPoll();
+      setQrStatus('正在确认抖音登录…');
+      try {
+        const result = await importDouyinCookies(cookie);
+        if (result.signedIn) {
+          setQr(null); setQrStatus(''); setError('');
+          setAccount(result.account);
+          setStatus('signed-in');
+          await loadList(tab);
+          loadCloudHistory();
+        } else {
+          setQr(null); setQrStatus('');
+          setError(cookie ? '抖音授权未完成登录，请重试或用短信登录' : '已取消抖音登录');
+        }
+      } catch (e) {
+        setQr(null); setQrStatus('');
+        setError(e.message || '抖音登录确认失败');
+      }
+    };
+    const sub = onDouyinLoginResult(handleDouyin);
+    return () => {
+      generation.current++; stopPoll();
+      if (sub && sub.remove) sub.remove();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -269,26 +308,27 @@ export default function Mine({ onPlay, onGoBrowse }) {
               <>
                 {loginMode === 'douyin' ? (
                   <>
-                    <p>用「抖音」App 扫描二维码，在手机上同意授权后即可登录（和红果官网的“抖音登录”一样）。</p>
+                    <p>用「抖音」App 扫描授权页上的二维码，在手机上同意授权后即可登录（和红果官网的“抖音登录”一样）。</p>
                     <p className="mine-warn">登录的是这个抖音账号关联的红果账号；平时用手机号登录红果的，历史和收藏可能不在这个账号上。</p>
                     <p className="mine-qr-tip">打开抖音 App → 首页左上角 / 搜索栏右侧的扫一扫</p>
+                    <button className="mine-btn primary" onClick={beginQr}>打开抖音授权页扫码</button>
                   </>
                 ) : (
                   <>
                     <p>用「红果短剧」App 或「抖音」App 的扫一扫扫描二维码，在手机上确认后即可登录。</p>
                     <p className="mine-warn">官网二维码现在统一要求用「抖音」App 扫码验证；若红果 App 扫不出，请切到「抖音扫码」或用手机号登录。</p>
                     <p className="mine-warn">华为纯血鸿蒙 (HarmonyOS NEXT) 的 App 暂时扫不了，请改用抖音扫码或手机号登录。</p>
+                    {qr?.image ? (
+                      <>
+                        <div className="mine-qr"><img src={qr.image} alt="登录二维码" /></div>
+                        <button className="mine-btn" onClick={cancelQr}>取消扫码</button>
+                      </>
+                    ) : (
+                      <button className="mine-btn primary" onClick={beginQr}>
+                        {qrStatus ? '重新获取二维码' : '获取登录二维码'}
+                      </button>
+                    )}
                   </>
-                )}
-                {qr?.image ? (
-                  <>
-                    <div className="mine-qr"><img src={qr.image} alt="登录二维码" /></div>
-                    <button className="mine-btn" onClick={cancelQr}>取消扫码</button>
-                  </>
-                ) : (
-                  <button className="mine-btn primary" onClick={beginQr}>
-                    {qrStatus ? '重新获取二维码' : '获取登录二维码'}
-                  </button>
                 )}
                 {qrStatus && <p className="mine-status">{qrStatus}</p>}
               </>

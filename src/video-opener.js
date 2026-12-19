@@ -13,6 +13,7 @@ const VideoOpener = registerPlugin('VideoOpener', {
     play: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     armNext: async () => {},
     favoriteResult: async () => {},
+    openDouyinLogin: async () => {},
   },
 });
 
@@ -157,4 +158,16 @@ export async function armNext(index, path) {
   try {
     await withTimeout(VideoOpener.armNext({ index: Number(index), path }), 4000, 'armNext 超时');
   } catch (_) { /* 失败不影响主流程：播完会退回 JS 准备 */ }
+}
+
+/** 打开抖音扫码登录页（原生 WebView 承载 OAuth 跳转链）。 */
+export async function openDouyinLogin(url) {
+  try {
+    await withTimeout(VideoOpener.openDouyinLogin({ url }), 5000, '打开抖音登录页超时');
+  } catch (_) { /* 非原生环境忽略 */ }
+}
+
+/** 订阅抖音授权完成后的 Cookie 回传。 */
+export function onDouyinLoginResult(cb) {
+  return VideoOpener.addListener('douyinLoginResult', cb);
 }

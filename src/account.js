@@ -208,6 +208,73 @@ export async function startLogin() {
 
 export function cancelLogin() { login = null; }
 
+// ---------------------------------------------------------------------------
+// 抖音扫码登录：与红果扫码完全不同的 OAuth 协议。
+// 二维码来自 open.douyin.com/oauth/get_qrcode/（need_logo=true，带抖音 logo），
+// 扫码确认后必须在 WebView 里跳授权链、最终跳回红果官网种登录态；
+// 这里只负责生成授权页 URL，并把 WebView 回传的 Cookie 存进 CookieJar。
+// ---------------------------------------------------------------------------
+const DOUYIN_OAUTH = 'https://open.douyin.com/oauth/get_qrcode/';
+const DOUYIN_CLIENT_KEY = 'awq615vmv7onbdx9';
+
+function randomHex(len) {
+  const bytes = new Uint8Array(Math.ceil(len / 2));
+  if (globalThis.crypto && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('').slice(0, len);
+}
+
+/** 生成抖音授权页 URL（WebView 加载后自带二维码+轮询+跳转）。 */
+export function startDouyinLogin() {
+  const state = 'hongguo_pc_' + randomHex(64);
+  const next = `${WEB_BASE}#next=%2F`;
+  const params = {
+    passport_jssdk_version: '1.0.26',
+    passport_jssdk_type: 'pro',
+    aid: '1128',
+    language: 'zh',
+    client_key: DOUYIN_CLIENT_KEY,
+    scope: 'user_info',
+    next,
+    state,
+    jump_type: 'native',
+    optional_scope_check: '',
+    optional_scope_uncheck: '',
+    need_short_url: 'true',
+    need_logo: 'true', // 关键：生成带抖音 logo 的二维码
+    customize_params: JSON.stringify({
+      comment_id: '', source: 'pc_auth', not_skip_confirm: 'true', enter_from: '',
+    }),
+    account_sdk_source: 'web',
+  };
+  const url = new URL(DOUYIN_OAUTH);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+  return url.href;
+}
+
+/** 把抖音登录页 WebView 回传的 Cookie 存进 CookieJar（并写入原生 Http Cookie 管理器）。
+ *  cookie 为空表示用户取消，返回 signedIn:false。 */
+export async function importDouyinCookies(cookieHeader) {
+  const raw = String(cookieHeader || '').trim();
+  if (!raw) return { signedIn: false, account: null };
+  absorbCookies(raw);
+  try {
+    await CapacitorCookies.setCookies({
+      url: WEB_BASE + '/',
+      cookies: raw.split(';').map(s => s.trim()).filter(Boolean).map(s => {
+        const at = s.indexOf('=');
+        return { key: s.slice(0, at).trim(), value: s.slice(at + 1).trim() };
+      }),
+    });
+  } catch (_) { /* 非原生环境忽略 */ }
+  const status = await getStatus();
+  if (status.signedIn) login = null;
+  return status;
+}
+
 /** 轮询扫码状态：pending / expired / signed-in。 */
 export async function pollLogin(loginId) {
   const current = login;

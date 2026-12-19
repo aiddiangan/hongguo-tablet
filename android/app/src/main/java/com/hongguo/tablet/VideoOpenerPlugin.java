@@ -248,6 +248,31 @@ public class VideoOpenerPlugin extends Plugin {
         call.resolve();
     }
 
+    /** 打开抖音扫码登录页（内嵌 WebView 承载 OAuth 跳转链）。
+     *  url 由 JS 调 open.douyin.com/oauth/get_qrcode/ 得到，指向带抖音 logo 的授权页。 */
+    @PluginMethod
+    public void openDouyinLogin(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.isEmpty()) { call.reject("empty url"); return; }
+        Intent intent = new Intent(getContext(), LoginActivity.class);
+        intent.putExtra(LoginActivity.EXTRA_URL, url);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    }
+
+    /** LoginActivity 完成授权后把 Cookie 回传给 JS（经事件），JS 存进 CookieJar。
+     *  cookie 为空表示用户取消/未完成。 */
+    static void douyinLoginResult(String cookie) {
+        final VideoOpenerPlugin p = instance;
+        if (p == null || p.getActivity() == null) return;
+        p.getActivity().runOnUiThread(() -> {
+            JSObject o = new JSObject();
+            o.put("cookie", cookie == null ? "" : cookie);
+            p.notifyListeners("douyinLoginResult", o);
+        });
+    }
+
     private JSObject closeStream() throws Exception {
         if (currentOut != null) {
             try { currentOut.close(); } catch (Exception ignore) { }
