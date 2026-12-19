@@ -393,37 +393,49 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
 }
 
 // Account reads use the registered device identity plus the website login cookie.
-function signedAccountRequest(apiPath, values = {}, identity, host = 'api5-normal-sinfonlinea.fqnovel.com') {
-    if (!['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/',
-        '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookshelf/video/info/v1/',
-        '/novel/articleapi/relation/get_user_action/v1/', '/reading/user/subscribe/list/v1/'].includes(apiPath)) {
-        throw new Error('不支持的账号接口');
-    }
+function signedAccountRequest(apiPath, values = {}, identity, host = 'api5-normal-sinfonlinea.fqnovel.com', options = {}) {
+    const passport = options.passport === true;
+    const allowed = passport
+        ? ['/passport/mobile/send_code/v1/', '/passport/mobile/sms_login/', '/passport/upsms/verify/']
+        : ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/',
+            '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookshelf/video/info/v1/',
+            '/reading/bookapi/bookshelf/video/list/v', '/reading/bookapi/bookshelf/video/update/v',
+            '/novel/articleapi/relation/get_user_action/v1/', '/reading/user/subscribe/list/v1/'];
+    if (!allowed.includes(apiPath)) throw new Error('不支持的账号接口');
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
         || typeof identity?.cdid !== 'string' || !/^[a-f0-9-]{36}$/i.test(identity.cdid)) {
         throw new Error('账号设备身份无效');
     }
     const device = { ...DEVICE, version_code: '72232', version_name: '7.2.2.32', manifest_version_code: '72232',
         update_version_code: '72232', pv_player: '72232', iid: identity.iid, device_id: identity.device_id, cdid: identity.cdid };
+    const form = options.form && typeof options.form === 'object' ? options.form : null;
+    const body = options.body != null ? Buffer.from(options.body)
+        : form ? pythonUrlEncode(Object.fromEntries(Object.entries(form).sort(([a], [b]) => a.localeCompare(b)))) : null;
+    const branch = Number.isInteger(options.branch) ? options.branch : 0;
     const khronos = Math.floor(Date.now() / 1000), ticketBase = Date.now();
     let query, url, requestTicket;
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = pythonUrlEncode({ ...values, ...device, ts: String(khronos), _rticket: String(requestTicket) });
         url = `https://${host}${apiPath}?${query}`;
-        if (branchOf(url, null, khronos) === 0) break;
+        if (branchOf(url, body, khronos) === branch) break;
         if (n === 127) throw new Error('无法生成账号请求签名');
     }
     const headers = {
         'User-Agent': SEARCH_UA, Accept: 'application/json; charset=utf-8,application/x-protobuf',
-        'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': 't=0;n=0', 'sdk-version': '2',
-        'passport-sdk-version': '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
+        'x-ss-req-ticket': String(requestTicket), 'x-tt-request-tag': passport ? 't=0;n=1' : 't=0;n=0', 'sdk-version': '2',
+        'passport-sdk-version': passport ? '5051452' : '50561', 'x-xs-from-web': '0', 'x-khronos': String(khronos),
         'x-ladon': be32(khronos).toString('base64'), 'x-argus': le32(khronos).toString('base64'),
-        'x-gorgon': xGorgon(query, null, khronos, Math.floor(Math.random() * 65536)),
+        'x-gorgon': xGorgon(query, body, khronos, Math.floor(Math.random() * 65536)),
         'x-helios': helios(khronos),
-        'x-medusa': buildMedusa(url, null, khronos, device), 'x-tt-dt': '',
+        'x-medusa': buildMedusa(url, body, khronos, device), 'x-tt-dt': '',
+        ...(body ? {
+            'Content-Type': options.contentType || 'application/x-www-form-urlencoded; charset=UTF-8',
+            ...(options.contentEncoding ? { 'Content-Encoding': options.contentEncoding } : {}),
+            'X-SS-DP': '8662',
+        } : {}),
     };
-    return { url, headers };
+    return { url, headers, body, method: body ? 'POST' : 'GET' };
 }
 
 function parseFallback(value) {

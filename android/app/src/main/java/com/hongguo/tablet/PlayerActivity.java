@@ -46,6 +46,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.PlayerView;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -87,6 +89,7 @@ public class PlayerActivity extends AppCompatActivity {
     private LinearLayout drawer;
     private GridLayout grid;
     private TextView drawerTitle;
+    private TextView favButton;
     private TextView epButtonFallback;
     private TextView tip;
     private GestureDetector gestureDetector;
@@ -297,6 +300,7 @@ public class PlayerActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildTopBar();
+        refreshFavoriteButton();
         buildEpisodeButton();
         buildOrientationButton();
         buildDrawer();
@@ -442,6 +446,21 @@ public class PlayerActivity extends AppCompatActivity {
         tlp.leftMargin = dp(2);
         topBar.addView(title, tlp);
 
+        // 收藏按钮直接调 WebView 里 Player.jsx 暴露的官方账号接口，
+        // 与网页版播放页共用同一套红果云端收藏状态。
+        favButton = new TextView(this);
+        favButton.setText("☆ 收藏");
+        favButton.setTextColor(Color.WHITE);
+        favButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        favButton.setShadowLayer(6f, 0f, 1f, Color.BLACK);
+        favButton.setGravity(Gravity.CENTER);
+        favButton.setPadding(dp(8), dp(4), dp(8), dp(4));
+        favButton.setOnClickListener(v -> requestFavoriteToggle());
+        LinearLayout.LayoutParams fvp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fvp.leftMargin = dp(8);
+        topBar.addView(favButton, fvp);
+
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START);
@@ -454,6 +473,61 @@ public class PlayerActivity extends AppCompatActivity {
         if (index <= 0) return t;
         String ep = "第" + index + "集";
         return t.isEmpty() ? ep : (t + "  " + ep);
+    }
+
+    /** 从 WebView 读取当前收藏状态，初始化原生播放页顶部星标。 */
+    private void refreshFavoriteButton() {
+        if (favButton == null) return;
+        try {
+            VideoOpenerPlugin p = VideoOpenerPlugin.getInstance();
+            android.webkit.WebView wv = (p != null && p.getBridge() != null) ? p.getBridge().getWebView() : null;
+            if (wv == null) return;
+            wv.evaluateJavascript(
+                    "(function(){if(!window.__greenleafFavoriteState)return Promise.resolve('{}');" +
+                            "return window.__greenleafFavoriteState().then(function(v){return JSON.stringify({favorite:!!v});})" +
+                            ".catch(function(){return '{}';});})()",
+                    value -> runOnUiThread(() -> {
+                        String json = value;
+                        if (json != null && json.startsWith("\"")) {
+                            try { json = new JSONTokener(json).nextValue().toString(); } catch (Exception ignore) { }
+                        }
+                        try {
+                            JSONObject o = new JSONObject(json == null ? "{}" : json);
+                            favButton.setText(o.optBoolean("favorite", false) ? "★ 已收藏" : "☆ 收藏");
+                        } catch (Exception ignore) { }
+                    }));
+        } catch (Throwable ignore) { }
+    }
+
+    /** 原生播放页的收藏按钮：交给 WebView 里的官方账号接口执行，结果回写按钮。 */
+    private void requestFavoriteToggle() {
+        if (favButton == null) return;
+        favButton.setEnabled(false);
+        try {
+            VideoOpenerPlugin p = VideoOpenerPlugin.getInstance();
+            android.webkit.WebView wv = (p != null && p.getBridge() != null) ? p.getBridge().getWebView() : null;
+            if (wv == null) { favButton.setEnabled(true); return; }
+            wv.evaluateJavascript(
+                    "(function(){if(!window.__greenleafFavoriteToggle)return Promise.resolve('{\\\"error\\\":\\\"not-ready\\\"}');" +
+                            "return window.__greenleafFavoriteToggle().then(function(r){return JSON.stringify(r||{});})" +
+                            ".catch(function(e){return JSON.stringify({error:String((e&&e.message)||e)});});})()",
+                    value -> runOnUiThread(() -> {
+                        favButton.setEnabled(true);
+                        String json = value;
+                        if (json != null && json.startsWith("\"")) {
+                            try { json = new JSONTokener(json).nextValue().toString(); } catch (Exception ignore) { }
+                        }
+                        String text = "☆ 收藏";
+                        try {
+                            JSONObject o = new JSONObject(json == null ? "{}" : json);
+                            if (o.optBoolean("goMine", false)) text = "请先登录";
+                            else if (o.optBoolean("favorite", false)) text = "★ 已收藏";
+                        } catch (Exception ignore) { }
+                        favButton.setText(text);
+                    }));
+        } catch (Throwable ignore) {
+            favButton.setEnabled(true);
+        }
     }
 
     /** 「选集」按钮优先塞进播放器自带的底部控制栏（自动跟着控制器显隐）；

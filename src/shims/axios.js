@@ -70,9 +70,18 @@ async function request(config) {
     fetchBody = Object.entries(rawData).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   } else fetchBody = JSON.stringify(rawData);
 
-  // CapacitorHttp 原生只接受 string/JSON；二进制要 base64 + dataType:'binary'
-  const nativeBody = isBinary ? bytesToBase64(fetchBody) : fetchBody;
-  const dataType = isBinary ? 'binary' : undefined;
+  // CapacitorHttp 原生只接受 string/JSON；二进制必须 base64 + dataType:'file'
+  // （'binary' 分支不会做 base64 解码，会把字节数悄悄改掉）。
+  const nativeHeaders = { ...headers };
+  let nativeBody = isBinary ? bytesToBase64(fetchBody) : fetchBody;
+  let dataType;
+  if (isBinary) {
+    dataType = 'file';
+    const ctKey = Object.keys(nativeHeaders).find(k => k.toLowerCase() === 'content-type');
+    if (ctKey && /application\/json/i.test(nativeHeaders[ctKey])) {
+      nativeHeaders[ctKey] = 'application/octet-stream';
+    }
+  }
 
   const readTimeout = config.timeout || 30000;
   let status = 200, raw = '', respHeaders = {}, finalUrl = url;
@@ -135,7 +144,7 @@ async function request(config) {
     } finally { clearTimeout(timer); }
   } else if (isNative && typeof CapacitorHttp.request === 'function') {
     const res = await CapacitorHttp.request({
-      method, url, headers,
+      method, url, headers: nativeHeaders,
       ...(nativeBody !== undefined ? { data: nativeBody } : {}),
       ...(dataType ? { dataType } : {}),
       readTimeout, connectTimeout: readTimeout,

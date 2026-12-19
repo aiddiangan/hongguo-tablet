@@ -2,9 +2,11 @@
 // 登录 Cookie 由 CapacitorHttp 的原生 Cookie 管理器持久化，JS 这里只保存昵称缓存。
 import axios from './shims/axios.js';
 import { CapacitorCookies } from '@capacitor/core';
+import { Buffer } from 'buffer';
+import { gzipSync } from 'fflate';
 import appSource from './native/app-source.bundle.js';
 
-const { signedAccountRequest, getAccountIdentity, requestJson } = appSource;
+const { signedAccountRequest, getAccountIdentity, requestJson, preserveLargeJsonIntegers } = appSource;
 
 const WEB_BASE = 'https://hongguoduanju.com';
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -14,8 +16,12 @@ const WEB_QUERY = {
 };
 const PROFILE_KEY = 'greenleaf_account_profile_v1';
 const COOKIE_KEY = 'greenleaf_account_cookies_v1';
+const ACCOUNT_HOST = 'api5-normal-sinfonlineb.fqnovel.com';
+const FAVORITES_HOST = 'api5-normal-lq.fqnovel.com';
 
 let login = null;
+let smsFlow = null;
+let accessToken = '';
 const cookies = new Map();
 
 const ATTRS = /^(expires|path|domain|max-age|secure|httponly|samesite|priority)$/i;
@@ -53,6 +59,19 @@ function absorbCookies(header) {
     }
   }
   if (changed) saveCookies();
+}
+
+function absorbHeaders(headers) {
+  if (!headers || typeof headers !== 'object') return;
+  absorbCookies(headers['Set-Cookie'] || headers['set-cookie']);
+  const token = headers['X-TT-Token'] || headers['x-tt-token'];
+  if (token) accessToken = String(token);
+}
+
+// 官方 App 登录表单用逐字节异或 5 的十六进制串承载手机号/验证码。
+function mixed(value) {
+  return Array.from(new TextEncoder().encode(String(value)),
+    byte => (byte ^ 5).toString(16).padStart(2, '0')).join('');
 }
 
 loadCookies();
@@ -138,7 +157,7 @@ async function webRequest(url, referer = `${WEB_BASE}/`) {
     timeout: 15000,
     transformResponse: [],
   });
-  absorbCookies(res.headers?.['Set-Cookie'] || res.headers?.['set-cookie']);
+  absorbHeaders(res.headers);
   const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
   if (!raw.trim()) throw new Error('红果网页登录响应为空');
   try { return JSON.parse(raw); }
@@ -199,8 +218,145 @@ export async function pollLogin(loginId) {
   return { status: 'signed-in', account };
 }
 
+/** 统一的签名账号请求（支持 GET 查询、POST 表单和 gzip JSON 写入）。 */
+async function signedCall(method, apiPath, query, host, options = {}) {
+  const identity = await getAccountIdentity();
+  const signed = signedAccountRequest(apiPath, query, identity, host, options);
+  const header = cookieHeader();
+  const res = await axios({
+    method, url: signed.url, data: signed.body,
+    headers: {
+      ...signed.headers,
+      ...(header ? { Cookie: header } : {}),
+      ...(accessToken ? { 'x-tt-token': accessToken } : {}),
+      ...(options.extraHeaders || {}),
+    },
+    timeout: 15000,
+    transformResponse: [],
+    validateStatus: () => true,
+  });
+  absorbHeaders(res.headers);
+  if (res.status !== 200) throw new Error(`红果账号请求失败（HTTP ${res.status}）`);
+  const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
+  if (!raw.trim()) throw new Error('红果账号接口返回为空');
+  const text = options.preserveLargeIntegerFields
+    ? preserveLargeJsonIntegers(raw, options.preserveLargeIntegerFields) : raw;
+  try { return JSON.parse(text); }
+  catch (_) { throw new Error('红果账号接口返回格式异常'); }
+}
+
+function smsError(payload, fallback) {
+  const code = payload?.data?.error_code ?? payload?.error_code ?? payload?.code;
+  const map = {
+    7: '红果暂时拒绝此次请求，请勿连续重试',
+    14: '账号签名或客户端参数未被红果接受',
+    2003: '验证码无效或已过期，请核对后重试',
+    1009: '账号会话已过期，请重新登录',
+  };
+  return new Error(map[String(code)] || cleanText(payload?.data?.description || payload?.message) || fallback);
+}
+
+/** 官方 App 短信登录：发送验证码。 */
+export async function sendSmsCode(phone) {
+  const number = String(phone || '').trim();
+  if (!/^1[0-9]{10}$/.test(number)) throw new Error('请输入中国大陆 11 位手机号');
+  if (smsFlow && Date.now() < smsFlow.nextSend) {
+    throw new Error(`请等待 ${Math.ceil((smsFlow.nextSend - Date.now()) / 1000)} 秒后再获取验证码`);
+  }
+  const form = {
+    auto_read: '0', account_sdk_source: 'app', passport_support_flow: 'captcha,verify',
+    unbind_exist: mixed('1'), mix_mode: '1', mobile: mixed('+86' + number), type: mixed('24'),
+  };
+  const payload = await signedCall('POST', '/passport/mobile/send_code/v1/', {}, ACCOUNT_HOST, { passport: true, form });
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  if (String(data.error_code ?? payload?.error_code ?? payload?.code ?? 0) !== '0') {
+    throw smsError(payload, '验证码发送失败，请稍后重试');
+  }
+  const retry = Number(data.retry_time) || 60;
+  const now = Date.now();
+  smsFlow = {
+    phone: number, expiresAt: now + 5 * 60 * 1000,
+    nextSend: now + Math.max(60, Math.min(600, retry)) * 1000,
+    mobileTicket: String(data.mobile_ticket || ''), challenge: null, smsCode: '',
+  };
+  return { retryAfter: Math.ceil((smsFlow.nextSend - now) / 1000), expiresIn: 300 };
+}
+
+async function exchangeSmsCode(retry = false) {
+  const flow = smsFlow;
+  if (!flow) throw new Error('请先获取短信验证码');
+  const form = {
+    account_sdk_source: 'app', passport_support_flow: 'captcha,verify',
+    mix_mode: '1', mobile: mixed('+86' + flow.phone), code: mixed(flow.smsCode),
+  };
+  if (retry) {
+    if (!flow.challenge) throw new Error('验证会话已失效，请重新获取验证码');
+    form.passport_mfa_retry_tag = '1';
+    form.sms_code_key = mixed(flow.challenge.smsCodeKey);
+  }
+  const payload = await signedCall('POST', '/passport/mobile/sms_login/', {}, ACCOUNT_HOST, { passport: true, form });
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  if (data.encrypt_uid && data.sms_code_key) {
+    const way = (Array.isArray(data.verify_ways) ? data.verify_ways : [])
+      .find(item => item && (item.channel_mobile || item.sms_content));
+    let destination = way?.channel_mobile || '';
+    if (Array.isArray(destination)) destination = destination[0] || '';
+    let event = way?.event_params || {};
+    if (typeof event === 'string') { try { event = JSON.parse(event); } catch (_) { event = {}; } }
+    flow.challenge = {
+      encryptUid: String(data.encrypt_uid), smsCodeKey: String(data.sms_code_key),
+      destination: String(destination), content: String(way?.sms_content || ''),
+      logId: String(event?.log_id || ''),
+    };
+    return { status: 'verification_required', verification: {
+      destination: flow.challenge.destination, content: flow.challenge.content, expiresIn: 300,
+    } };
+  }
+  if (String(data.error_code ?? payload?.error_code ?? payload?.code ?? 0) !== '0') {
+    throw smsError(payload, '验证码登录失败，请重试');
+  }
+  const id = String(data.user_id_str || data.user_id || '').trim();
+  if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) throw new Error('红果未返回有效的登录账号');
+  const account = { id, nickname: cleanText(data.screen_name || data.name || data.username) || '红果用户' };
+  saveProfile(account);
+  smsFlow = null;
+  return { status: 'signed-in', account };
+}
+
+/** 用短信验证码登录；红果要求额外上行验证时返回 verification_required。 */
+export async function loginWithSms(phone, code) {
+  const number = String(phone || '').trim();
+  const value = String(code || '').trim();
+  if (!smsFlow || smsFlow.phone !== number) throw new Error('请先获取此手机号的验证码');
+  if (Date.now() >= smsFlow.expiresAt) { smsFlow = null; throw new Error('验证码已过期，请重新获取'); }
+  if (!/^[0-9]{4,8}$/.test(value)) throw new Error('请输入 4–8 位短信验证码');
+  smsFlow.smsCode = value;
+  return exchangeSmsCode(false);
+}
+
+/** 用户在手机上完成官方要求的短信上行后，点按钮续接登录。 */
+export async function continueSmsVerification() {
+  const flow = smsFlow;
+  if (!flow?.challenge) throw new Error('没有待完成的手机验证');
+  const form = {
+    verify_ticket: '', new_verify_flow: '', verify_scene: 'sms_login', verify_reason: 'ato',
+    copywriting_key: 'sms_login', ies_safety_diversion_tag: 'mfa',
+    new_authn_sdk_version: '1.1.31', new_authn_sdk_verify_reason: 'ato',
+    new_authn_sdk_verify_scene: 'sms_login', request_tag_from: 'h5',
+    encrypt_uid: flow.challenge.encryptUid,
+    biz_params: JSON.stringify({ passport_mfa_retry_tag: '1', sms_code_key: flow.challenge.smsCodeKey }),
+    new_authn_sdk_log_id: flow.challenge.logId,
+  };
+  const payload = await signedCall('POST', '/passport/upsms/verify/', {}, ACCOUNT_HOST, { passport: true, form });
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  if (!String(data.ticket || data.verify_ticket || '')) throw new Error('红果尚未确认手机验证，请完成后再点继续');
+  return exchangeSmsCode(true);
+}
+
 export async function logout() {
   login = null;
+  smsFlow = null;
+  accessToken = '';
   clearProfile();
   cookies.clear(); saveCookies();
   try { await CapacitorCookies.clearCookies({ url: WEB_BASE }); }
@@ -258,13 +414,9 @@ function accountRows(payload, kind) {
 }
 
 async function signedGet(apiPath, values, host) {
-  const identity = await getAccountIdentity();
-  const signed = signedAccountRequest(apiPath, values, identity, host);
-  const header = cookieHeader();
-  return requestJson(signed.url, {
-    method: 'GET', headers: header ? { ...signed.headers, Cookie: header } : signed.headers,
-    preserveLargeIntegerFields: ['vid', 'video_id', 'item_id', 'series_id'],
-  }, Date.now() + 15000);
+  return signedCall('GET', apiPath, values, host || ACCOUNT_HOST, {
+    preserveLargeIntegerFields: ['vid', 'video_id', 'item_id', 'series_id', 'book_id'],
+  });
 }
 
 /** 红果 App「我的 → 追更」云端列表。 */
@@ -290,4 +442,87 @@ export async function getReservations() {
   for (const payload of [offline, online]) if (payload) out.push(...accountRows(payload, 'reservations'));
   const seen = new Set();
   return out.filter(row => !seen.has(row.seriesId) && seen.add(row.seriesId));
+}
+
+function pickText(source, keys) {
+  for (const key of keys) {
+    const value = source?.[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '';
+}
+
+/** 红果 App「我的 → 收藏」云端书架。 */
+export async function getFavorites() {
+  const options = { preserveLargeIntegerFields: ['series_id', 'book_id', 'video_id'] };
+  let payload = await signedCall('GET', '/reading/bookapi/bookshelf/video/list/v', {}, FAVORITES_HOST, options);
+  if (!payload?.data || typeof payload.data !== 'object') {
+    payload = await signedCall('GET', '/reading/bookapi/bookshelf/video/info/v1/', {}, ACCOUNT_HOST, options);
+  }
+  const data = payload?.data && typeof payload.data === 'object' ? payload.data : { video_shelf_info: [] };
+  if (!Object.prototype.hasOwnProperty.call(data, 'video_shelf_info')) throw new Error('红果收藏数据格式已变化');
+  const rows = data.video_shelf_info == null ? [] : data.video_shelf_info;
+  if (!Array.isArray(rows)) throw new Error('红果收藏数据格式已变化');
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const video = row.video_data && typeof row.video_data === 'object' ? row.video_data : row;
+    const seriesId = pickText(video, ['series_id']) || pickText(row, ['series_id', 'book_id']);
+    const title = pickText(row, ['series_title']) || pickText(video, ['title']) || pickText(row, ['book_name']);
+    if (!/^\d{6,30}$/.test(seriesId) || !title || seen.has(seriesId)) continue;
+    seen.add(seriesId);
+    const count = Number(video.episode_cnt ?? video.episode_count ?? row.episode_cnt ?? 0);
+    const stamp = Number(row.collect_time ?? 0);
+    out.push({
+      seriesId, title,
+      cover: cleanCover(pickText(row, ['series_cover_url']) || pickText(video, ['cover', 'cover_url', 'thumb_url']) || pickText(row, ['thumb_url'])),
+      episodeCount: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0,
+      collectedAt: stamp > 0 && stamp < 10_000_000_000 ? stamp * 1000 : stamp,
+    });
+  }
+  if (rows.length > 0 && out.length === 0) throw new Error('红果收藏条目格式已变化');
+  return out.sort((a, b) => b.collectedAt - a.collectedAt);
+}
+
+/** 查询当前剧是否已在红果云端收藏；查不到时按未收藏处理。 */
+export async function isFavorite(seriesId) {
+  const sid = String(seriesId || '').trim();
+  if (!/^\d{6,30}$/.test(sid)) return false;
+  const rows = await getFavorites();
+  return rows.some(row => row.seriesId === sid);
+}
+
+/** 官方 Android 端收藏/取消收藏；写入后回读云端书架确认结果。 */
+export async function setFavorite(seriesId, favorite) {
+  const sid = String(seriesId || '').trim();
+  if (!/^[1-9][0-9]{7,23}$/.test(sid)) throw new Error('剧集标识无效，请重新打开剧集');
+  if (typeof favorite !== 'boolean') throw new Error('请选择收藏或取消收藏');
+  const now = Date.now();
+  const requestId = `${now.toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+  const payload = {
+    is_cancelled: false,
+    update_bookshelf_video_list: [{
+      book_id: sid, book_type: 2, modify_time: now,
+      video_shelf_operate_type: favorite ? 0 : 1,
+    }],
+    shark_extra: {
+      enter_from: 'MainFragmentActivity', previous_page: '', page_list: 'MainFragmentActivity',
+      is_active_behavior: 'true', inactive_type: '0',
+    },
+  };
+  const body = gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'));
+  const response = await signedCall('POST', '/reading/bookapi/bookshelf/video/update/v', {}, FAVORITES_HOST, {
+    body, contentType: 'application/json; charset=UTF-8', contentEncoding: 'gzip',
+    extraHeaders: { 'X-Reading-Request': `${now}-${100000000 + Math.floor(Math.random() * 900000000)}` },
+  });
+  const codes = [response?.code, response?.error_code, response?.data?.error_code];
+  if (codes.some(code => code !== undefined && String(code) !== '0')) {
+    throw smsError(response, '红果未接受此次收藏操作');
+  }
+  const rows = await getFavorites();
+  const actual = rows.some(row => row.seriesId === sid);
+  if (actual !== favorite) throw new Error('收藏状态尚未同步，请稍后刷新确认');
+  return favorite;
 }

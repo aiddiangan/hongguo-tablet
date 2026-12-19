@@ -2,17 +2,30 @@ import React, { useState, useEffect, useRef } from 'react';
 import { getEpisodes } from '../api.js';
 import {
   getStatus, startLogin, pollLogin, cancelLogin, logout, getFollowing, getReservations,
+  sendSmsCode, loginWithSms, continueSmsVerification, getFavorites,
 } from '../account.js';
+
+const EMPTY_TEXT = {
+  favorites: '登录后可以收藏',
+  following: '登录后可以追更',
+  reservations: '登录后可以预约',
+};
 
 export default function Mine({ onPlay }) {
   const [status, setStatus] = useState('loading');
   const [account, setAccount] = useState(null);
-  const [tab, setTab] = useState('following');
+  const [tab, setTab] = useState('favorites');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [qr, setQr] = useState(null);
   const [qrStatus, setQrStatus] = useState('');
+  const [loginMode, setLoginMode] = useState('qr');
+  const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const [countdown, setCountdown] = useState(0);
+  const [smsBusy, setSmsBusy] = useState(false);
+  const [verification, setVerification] = useState(null);
   const [opening, setOpening] = useState('');
   const pollTimer = useRef(null);
   const generation = useRef(0);
@@ -22,10 +35,17 @@ export default function Mine({ onPlay }) {
     pollTimer.current = null;
   };
 
+  useEffect(() => {
+    if (countdown <= 0) return undefined;
+    const timer = setTimeout(() => setCountdown(value => Math.max(0, value - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
+
   const loadList = async (which) => {
     setLoading(true); setError('');
     try {
-      const list = which === 'reservations' ? await getReservations() : await getFollowing();
+      const loaders = { favorites: getFavorites, following: getFollowing, reservations: getReservations };
+      const list = await (loaders[which] || getFavorites)();
       setRows(list || []);
     } catch (e) {
       setError('同步失败：' + (e.message || '请稍后重试'));
@@ -96,6 +116,16 @@ export default function Mine({ onPlay }) {
     }
   };
 
+  const switchLoginMode = (next) => {
+    if (next === loginMode) return;
+    stopPoll();
+    generation.current++;
+    cancelLogin();
+    setQr(null); setQrStatus('');
+    setError(''); setVerification(null);
+    setLoginMode(next);
+  };
+
   const cancelQr = () => {
     generation.current++;
     stopPoll();
@@ -103,11 +133,55 @@ export default function Mine({ onPlay }) {
     setQr(null); setQrStatus('');
   };
 
+  const doSendCode = async () => {
+    setSmsBusy(true); setError('');
+    try {
+      const result = await sendSmsCode(phone);
+      setCountdown(result.retryAfter);
+      setVerification(null);
+    } catch (e) {
+      setError(e.message || '验证码发送失败');
+    } finally { setSmsBusy(false); }
+  };
+
+  const finishSmsLogin = async (result) => {
+    if (result.status === 'verification_required') {
+      setVerification(result.verification);
+      return;
+    }
+    setVerification(null);
+    setAccount(result.account);
+    setStatus('signed-in');
+    setCode('');
+    await loadList(tab);
+  };
+
+  const doSmsLogin = async () => {
+    setSmsBusy(true); setError('');
+    try {
+      await finishSmsLogin(await loginWithSms(phone, code));
+    } catch (e) {
+      setError(e.message || '短信登录失败');
+    } finally { setSmsBusy(false); }
+  };
+
+  const doContinueVerification = async () => {
+    setSmsBusy(true); setError('');
+    try {
+      await finishSmsLogin(await continueSmsVerification());
+    } catch (e) {
+      setError(e.message || '手机验证未完成');
+    } finally { setSmsBusy(false); }
+  };
+
   const doLogout = async () => {
     generation.current++;
     stopPoll();
     await logout();
     setAccount(null); setRows([]); setStatus('signed-out'); setError('');
+    setPhone(''); setCode(''); setCountdown(0); setVerification(null);
+    setLoginMode('qr');
+    beginQr();
   };
 
   const switchTab = (next) => {
@@ -135,6 +209,7 @@ export default function Mine({ onPlay }) {
   useEffect(() => {
     checkStatus();
     return () => { generation.current++; stopPoll(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (status === 'loading') return <div className="page"><div className="loading">正在读取红果账号…</div></div>;
@@ -143,23 +218,61 @@ export default function Mine({ onPlay }) {
     <div className="page mine-page">
       {status === 'signed-out' ? (
         <div className="mine-login">
-          <div className="page-head"><h2>红果扫码</h2></div>
+          <div className="mine-login-tabs">
+            <button className={loginMode === 'qr' ? 'active' : ''} onClick={() => switchLoginMode('qr')}>红果扫码</button>
+            <button className={loginMode === 'sms' ? 'active' : ''} onClick={() => switchLoginMode('sms')}>短信登录</button>
+          </div>
           <div className="mine-login-card">
-            <p>用「红果短剧」App 的扫一扫扫描二维码，在手机上确认后即可登录。</p>
-            <p className="mine-warn">只能用「红果短剧」App 扫码，不能用「红果漫画」或抖音、微信等其它 App（会提示“不支持此二维码”）。</p>
-            <p className="mine-warn">华为纯血鸿蒙 (HarmonyOS NEXT) 的红果短剧 App 暂时扫不了，会提示不支持，请改用抖音扫码或手机号登录。</p>
-            {qr?.image ? (
+            {loginMode === 'qr' ? (
               <>
-                <div className="mine-qr"><img src={qr.image} alt="红果登录二维码" /></div>
-                <p className="mine-qr-tip">打开红果短剧 App → 我的 → 右上角扫一扫</p>
-                <button className="mine-btn" onClick={cancelQr}>取消扫码</button>
+                <p>用「红果短剧」App 的扫一扫扫描二维码，在手机上确认后即可登录。</p>
+                <p className="mine-warn">只能用「红果短剧」App 扫码，不能用「红果漫画」或抖音、微信等其它 App（会提示“不支持此二维码”）。</p>
+                <p className="mine-warn">华为纯血鸿蒙 (HarmonyOS NEXT) 的红果短剧 App 暂时扫不了，会提示不支持，请改用抖音扫码或手机号登录。</p>
+                {qr?.image ? (
+                  <>
+                    <div className="mine-qr"><img src={qr.image} alt="红果登录二维码" /></div>
+                    <p className="mine-qr-tip">打开红果短剧 App → 我的 → 右上角扫一扫</p>
+                    <button className="mine-btn" onClick={cancelQr}>取消扫码</button>
+                  </>
+                ) : (
+                  <button className="mine-btn primary" onClick={beginQr}>
+                    {qrStatus ? '重新获取二维码' : '获取登录二维码'}
+                  </button>
+                )}
+                {qrStatus && <p className="mine-status">{qrStatus}</p>}
               </>
             ) : (
-              <button className="mine-btn primary" onClick={beginQr}>
-                {qrStatus ? '重新获取二维码' : '获取登录二维码'}
-              </button>
+              <>
+                <p>使用与设备绑定的手机号登录，首次登录可能需要上行短信验证。</p>
+                <label className="mine-field">
+                  <span>手机号</span>
+                  <div className="mine-input-row">
+                    <span className="mine-prefix">中国大陆 +86</span>
+                    <input inputMode="numeric" maxLength={11} placeholder="请输入 11 位手机号"
+                      value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, ''))} />
+                  </div>
+                </label>
+                <label className="mine-field">
+                  <span>验证码</span>
+                  <div className="mine-input-row">
+                    <input inputMode="numeric" maxLength={8} placeholder="请输入验证码"
+                      value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} />
+                    <button className="mine-code-btn" disabled={smsBusy || countdown > 0 || !/^1\d{10}$/.test(phone)}
+                      onClick={doSendCode}>{countdown > 0 ? `${countdown}s 后重发` : '获取验证码'}</button>
+                  </div>
+                </label>
+                {verification && (
+                  <div className="mine-verify">
+                    <p>红果要求先完成一次手机验证：请用手机发送短信 <b>{verification.content}</b> 至 <b>{verification.destination}</b>。</p>
+                    <button className="mine-btn" disabled={smsBusy} onClick={doContinueVerification}>已完成验证，继续登录</button>
+                  </div>
+                )}
+                <button className="mine-btn primary mine-sms-submit" disabled={smsBusy || !/^1\d{10}$/.test(phone) || !code} onClick={doSmsLogin}>
+                  {smsBusy ? '正在登录…' : '登录'}
+                </button>
+              </>
             )}
-            {qrStatus && <p className="mine-status">{qrStatus}</p>}
+            {error && <div className="alert">{error}</div>}
             <p className="mine-note">登录状态由后端保存，下次启动自动恢复。</p>
           </div>
         </div>
@@ -174,6 +287,7 @@ export default function Mine({ onPlay }) {
             <button className="mine-btn" onClick={doLogout}>退出登录</button>
           </div>
           <div className="mine-tabs">
+            <button className={tab === 'favorites' ? 'active' : ''} onClick={() => switchTab('favorites')}>收藏</button>
             <button className={tab === 'following' ? 'active' : ''} onClick={() => switchTab('following')}>追更</button>
             <button className={tab === 'reservations' ? 'active' : ''} onClick={() => switchTab('reservations')}>预约</button>
             <button className="mine-refresh" onClick={() => loadList(tab)} disabled={loading}>{loading ? '同步中…' : '刷新'}</button>
@@ -183,10 +297,8 @@ export default function Mine({ onPlay }) {
             <div className="loading">正在同步红果云端数据…</div>
           ) : rows.length === 0 ? (
             <div className="mine-empty">
-              <div className="empty">{tab === 'following' ? '登录后可以追更' : '登录后可以预约'}</div>
-              <p className="muted">{tab === 'following'
-                ? '追更的剧有更新、预约的剧上线时，会在红果 App 中提醒你。'
-                : '这里显示红果账号里已预约但还未上线的剧。'}</p>
+              <div className="empty">{EMPTY_TEXT[tab]}</div>
+              <p className="muted">这里显示红果账号云端同步的数据，收藏的剧点击即可直接播放。</p>
             </div>
           ) : (
             <div className="mine-list">
@@ -201,6 +313,7 @@ export default function Mine({ onPlay }) {
                     <div className="mine-item-meta">
                       {row.episodeCount ? `共 ${row.episodeCount} 集` : '更新中'}
                       {row.lastEpisode ? ` · 看到第 ${row.lastEpisode} 集` : ''}
+                      {row.collectedAt ? ` · ${new Date(row.collectedAt).toLocaleDateString('zh-CN')}收藏` : ''}
                       {row.publishAt ? ` · ${new Date(row.publishAt).toLocaleDateString('zh-CN')}上线` : ''}
                     </div>
                     {row.note && <div className="mine-item-note">{row.note}</div>}

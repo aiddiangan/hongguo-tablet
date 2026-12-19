@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
 import { recordHistory } from '../history.js';
+import { getStatus, isFavorite, setFavorite } from '../account.js';
 import {
   openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, ABORT_JOB,
 } from '../video-opener.js';
@@ -26,7 +27,7 @@ function withTimeout(promise, ms, msg) {
 /** 下载阶段允许的最长静默时间：超过这个时间没有任何字节到达就判定为卡死 */
 const STALL_MS = 25000;
 
-export default function Player({ session, onBack }) {
+export default function Player({ session, onBack, onGoMine }) {
   const videoRef = useRef(null);
   const blobUrlRef = useRef(null);
   const [current, setCurrent] = useState(() => Number(session?.startIndex) || 1);
@@ -38,6 +39,10 @@ export default function Player({ session, onBack }) {
   const [codec, setCodec] = useState('');
   const [systemOpened, setSystemOpened] = useState(false);
   const [openNote, setOpenNote] = useState('正在内置播放器中播放');
+  const [signedIn, setSignedIn] = useState(false);
+  const [favorite, setFavoriteState] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [favoriteNote, setFavoriteNote] = useState('');
   const jobRef = useRef(0);                 // 每次点击递增，过期任务的结果直接丢弃
   const ctrlRef = useRef(null);             // 当前下载的 AbortController
   const activeRef = useRef({ idx: 0, id: 0, done: true });
@@ -64,6 +69,67 @@ export default function Player({ session, onBack }) {
     total: Number(session?.episodeCount || episodes.length) || episodes.length,
     episodes,
   };
+
+  // 收藏状态只读红果云端：没登录时点收藏引导去「我的」登录。
+  useEffect(() => {
+    let alive = true;
+    setFavoriteNote('');
+    setFavoriteState(false);
+    if (!seriesId) return () => { alive = false; };
+    (async () => {
+      try {
+        const status = await getStatus();
+        if (!alive) return;
+        setSignedIn(status.signedIn);
+        if (status.signedIn) {
+          const yes = await isFavorite(seriesId);
+          if (alive) setFavoriteState(yes);
+        }
+      } catch (e) {
+        if (alive) setFavoriteNote('收藏状态读取失败：' + (e.message || '请稍后重试'));
+      }
+    })();
+    return () => { alive = false; };
+  }, [seriesId]);
+
+  const toggleFavorite = async () => {
+    if (!signedIn) { onGoMine?.(); return { goMine: true }; }
+    if (!seriesId || favoriteBusy) return { favorite, busy: true };
+    setFavoriteBusy(true); setFavoriteNote('');
+    try {
+      // 每次以云端当前状态为准，避免原生播放器按钮和 WebView 状态不同步。
+      const current = await isFavorite(seriesId);
+      const next = await setFavorite(seriesId, !current);
+      setFavoriteState(next);
+      setFavoriteNote(next ? '已同步到红果收藏' : '已从红果收藏移除');
+      return { favorite: next };
+    } catch (e) {
+      setFavoriteNote('收藏操作失败：' + (e.message || '请稍后重试'));
+      return { error: e.message || '收藏操作失败' };
+    } finally { setFavoriteBusy(false); }
+  };
+
+  // 原生播放页半透明盖在 WebView 上，它的收藏按钮通过这个函数调到同一套云端接口。
+  useEffect(() => {
+    window.__greenleafFavoriteToggle = async () => {
+      if (!seriesId) return { error: '剧集信息尚未就绪' };
+      try {
+        const status = await getStatus();
+        if (!status.signedIn) { onGoMine?.(); return { goMine: true }; }
+        const current = await isFavorite(seriesId);
+        const next = await setFavorite(seriesId, !current);
+        setFavoriteState(next);
+        return { favorite: next };
+      } catch (e) {
+        return { error: e.message || '收藏操作失败' };
+      }
+    };
+    window.__greenleafFavoriteState = () => Promise.resolve(favorite);
+    return () => {
+      delete window.__greenleafFavoriteToggle;
+      delete window.__greenleafFavoriteState;
+    };
+  }, [seriesId, onGoMine, favorite]);
 
   const writeHistory = useCallback((idx) => {
     try {
@@ -359,7 +425,12 @@ export default function Player({ session, onBack }) {
           <b>{session.seriesTitle || ep?.series_title || ''}</b>
           <span>第 {current} 集</span>
         </div>
+        <button className={'fav-btn ' + (favorite ? 'on' : '')} onClick={toggleFavorite} disabled={favoriteBusy}
+          title={signedIn ? '同步到红果账号收藏' : '先登录红果账号'}>
+          {favoriteBusy ? '…' : (favorite ? '★ 已收藏' : '☆ 收藏')}
+        </button>
       </div>
+      {favoriteNote && <div className="fav-note">{favoriteNote}</div>}
 
       <div className="video-wrap">
         <video ref={videoRef} controls playsInline autoPlay className="video" />

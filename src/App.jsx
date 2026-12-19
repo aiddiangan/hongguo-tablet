@@ -68,7 +68,7 @@ export default function App() {
         {tab === 'search' && <Search onPlay={openPlayer} />}
         {tab === 'history' && <History onPlay={openPlayer} onGoBrowse={() => setTab('browse')} />}
         {tab === 'mine' && <Mine onPlay={openPlayer} />}
-        {tab === 'player' && <Player session={playing} onBack={backFromPlayer} />}
+        {tab === 'player' && <Player session={playing} onBack={backFromPlayer} onGoMine={() => setTab('mine')} />}
       </main>
       {nativePlaying && <div className="native-backdrop" aria-hidden="true" />}
     </div>
