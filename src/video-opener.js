@@ -12,6 +12,7 @@ const VideoOpener = registerPlugin('VideoOpener', {
     finish: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     play: async () => { throw new Error('内置播放器仅在安卓设备可用'); },
     armNext: async () => {},
+    favoriteResult: async () => {},
   },
 });
 
@@ -139,6 +140,14 @@ export function onPlaying(cb) {
  *  JS 收到后把界面切回首页浏览，避免停在黑底的播放 tab、再按返回就退出 APP。 */
 export function onLeave(cb) {
   return VideoOpener.addListener('leave', cb);
+}
+
+/** 把收藏操作结果主动推给原生播放页（不依赖 evaluateJavascript 读异步返回值）。
+ *  state: 'on' | 'off' | 'login' | 'error'；message 用于 Toast。 */
+export async function reportFavorite(state, message = '', silent = false) {
+  try {
+    await withTimeout(VideoOpener.favoriteResult({ state, message, silent }), 4000, 'favoriteResult 超时');
+  } catch (_) { /* 原生不在播放页时忽略 */ }
 }
 
 /** 告诉原生播放页「这一集已经预下载好，播完直接切，不用再问 JS」。

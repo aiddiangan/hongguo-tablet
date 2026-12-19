@@ -3,7 +3,7 @@ import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
 import { recordHistory } from '../history.js';
 import { getStatus, isFavorite, setFavorite } from '../account.js';
 import {
-  openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, ABORT_JOB,
+  openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, reportFavorite, ABORT_JOB,
 } from '../video-opener.js';
 
 /** 按数组顺序取 idx 的下一集 vid_index（vid_index 不一定连续），没有则返回 0 */
@@ -43,6 +43,7 @@ export default function Player({ session, onBack, onGoMine }) {
   const [favorite, setFavoriteState] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [favoriteNote, setFavoriteNote] = useState('');
+  const favToggleBusyRef = useRef(false);   // 原生/网页收藏按钮共用，防连点导致状态抵消
   const jobRef = useRef(0);                 // 每次点击递增，过期任务的结果直接丢弃
   const ctrlRef = useRef(null);             // 当前下载的 AbortController
   const activeRef = useRef({ idx: 0, id: 0, done: true });
@@ -83,7 +84,11 @@ export default function Player({ session, onBack, onGoMine }) {
         setSignedIn(status.signedIn);
         if (status.signedIn) {
           const yes = await isFavorite(seriesId);
-          if (alive) setFavoriteState(yes);
+          if (alive) {
+            setFavoriteState(yes);
+            // 主动同步初始星标给原生播放页（不弹 Toast）。
+            await reportFavorite(yes ? 'on' : 'off', '', true);
+          }
         }
       } catch (e) {
         if (alive) setFavoriteNote('收藏状态读取失败：' + (e.message || '请稍后重试'));
@@ -112,16 +117,32 @@ export default function Player({ session, onBack, onGoMine }) {
   // 原生播放页半透明盖在 WebView 上，它的收藏按钮通过这个函数调到同一套云端接口。
   useEffect(() => {
     window.__greenleafFavoriteToggle = async () => {
-      if (!seriesId) return { error: '剧集信息尚未就绪' };
+      if (favToggleBusyRef.current) return { busy: true };
+      if (!seriesId) {
+        await reportFavorite('error', '剧集信息尚未就绪');
+        return { error: '剧集信息尚未就绪' };
+      }
+      favToggleBusyRef.current = true;
       try {
         const status = await getStatus();
-        if (!status.signedIn) { onGoMine?.(); return { goMine: true }; }
+        if (!status.signedIn) {
+          onGoMine?.();
+          await reportFavorite('login', '请先登录红果账号再收藏');
+          return { goMine: true };
+        }
         const current = await isFavorite(seriesId);
         const next = await setFavorite(seriesId, !current);
         setFavoriteState(next);
+        // 主动把结果推给原生播放页：evaluateJavascript 读异步返回值在老 WebView 上不可靠，
+        // 这里走 Capacitor 插件通道，确保按钮图标和 Toast 一定更新。
+        await reportFavorite(next ? 'on' : 'off', next ? '已加入红果收藏' : '已取消收藏');
         return { favorite: next };
       } catch (e) {
-        return { error: e.message || '收藏操作失败' };
+        const msg = e.message || '收藏操作失败';
+        await reportFavorite('error', '收藏失败：' + msg);
+        return { error: msg };
+      } finally {
+        favToggleBusyRef.current = false;
       }
     };
     window.__greenleafFavoriteState = () => Promise.resolve(favorite);

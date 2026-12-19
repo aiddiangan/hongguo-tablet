@@ -511,6 +511,29 @@ public class PlayerActivity extends AppCompatActivity {
         try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignore) { }
     }
 
+    /** 供 VideoOpenerPlugin 调用：JS 侧收藏完成后主动推来的结果。
+     *  state: on=已收藏 / off=已取消 / login=需登录 / error=失败。 */
+    static void applyFavoriteResult(String state, String message, boolean silent) {
+        PlayerActivity a = sTop;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            if (a.favButton == null) return;
+            String text = message != null && !message.isEmpty() ? message : "";
+            if ("on".equals(state)) {
+                a.applyFavoriteVisual(true);
+                if (!silent) a.showToast(text.isEmpty() ? "已加入红果收藏" : text);
+            } else if ("off".equals(state)) {
+                a.applyFavoriteVisual(false);
+                if (!silent) a.showToast(text.isEmpty() ? "已取消收藏" : text);
+            } else if ("login".equals(state)) {
+                a.applyFavoriteVisual(false);
+                if (!silent) a.showToast(text.isEmpty() ? "请先登录红果账号再收藏" : text);
+            } else {
+                if (!silent) a.showToast(text.isEmpty() ? "收藏失败，请重试" : text);
+            }
+        });
+    }
+
     /** 原生播放页的收藏按钮：交给 WebView 里的官方账号接口执行，结果回写按钮。 */
     private void requestFavoriteToggle() {
         if (favButton == null) return;
@@ -519,32 +542,12 @@ public class PlayerActivity extends AppCompatActivity {
             VideoOpenerPlugin p = VideoOpenerPlugin.getInstance();
             android.webkit.WebView wv = (p != null && p.getBridge() != null) ? p.getBridge().getWebView() : null;
             if (wv == null) { favButton.setEnabled(true); return; }
+            // 只负责触发收藏；结果由 JS 通过 VideoOpener.favoriteResult 插件主动推送
+            // （applyFavoriteResult 里统一更新图标 + Toast）。evaluateJavascript 读异步
+            // Promise 返回值在老 WebView 上不可靠，会拿到 undefined，导致误报"状态未确认"。
             wv.evaluateJavascript(
-                    "(function(){if(!window.__greenleafFavoriteToggle)return Promise.resolve('{\\\"error\\\":\\\"not-ready\\\"}');" +
-                            "return window.__greenleafFavoriteToggle().then(function(r){return JSON.stringify(r||{});})" +
-                            ".catch(function(e){return JSON.stringify({error:String((e&&e.message)||e)});});})()",
-                    value -> runOnUiThread(() -> {
-                        favButton.setEnabled(true);
-                        String json = value;
-                        if (json != null && json.startsWith("\"")) {
-                            try { json = new JSONTokener(json).nextValue().toString(); } catch (Exception ignore) { }
-                        }
-                        try {
-                            JSONObject o = new JSONObject(json == null ? "{}" : json);
-                            if (o.optBoolean("goMine", false)) {
-                                showToast("请先登录红果账号再收藏");
-                                applyFavoriteVisual(false);
-                            } else if (o.has("error")) {
-                                showToast("收藏失败：" + o.optString("error"));
-                            } else if (o.has("favorite")) {
-                                boolean on = o.optBoolean("favorite", false);
-                                applyFavoriteVisual(on);
-                                showToast(on ? "已加入红果收藏" : "已取消收藏");
-                            } else {
-                                showToast("收藏状态未确认，请重试");
-                            }
-                        } catch (Exception ignore) { showToast("收藏状态未确认，请重试"); }
-                    }));
+                    "(function(){if(window.__greenleafFavoriteToggle)window.__greenleafFavoriteToggle();})()",
+                    value -> runOnUiThread(() -> favButton.setEnabled(true)));
         } catch (Throwable ignore) {
             favButton.setEnabled(true);
             showToast("收藏暂不可用，请重试");

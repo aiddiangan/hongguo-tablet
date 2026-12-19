@@ -237,6 +237,17 @@ public class VideoOpenerPlugin extends Plugin {
         }
     }
 
+    /** JS 侧收藏完成后主动把结果推过来（evaluateJavascript 读异步返回值在老 WebView 上不可靠）。
+     *  收到后直接更新当前播放页的星标与 Toast。 */
+    @PluginMethod
+    public void favoriteResult(PluginCall call) {
+        String state = call.getString("state", "");
+        String message = call.getString("message", "");
+        boolean silent = call.getBoolean("silent", false);
+        PlayerActivity.applyFavoriteResult(state, message, silent);
+        call.resolve();
+    }
+
     private JSObject closeStream() throws Exception {
         if (currentOut != null) {
             try { currentOut.close(); } catch (Exception ignore) { }
