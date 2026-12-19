@@ -309,3 +309,87 @@ body.native-playing { background: #000 !important; }
 .mine-item-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mine-item-meta { color: var(--muted); font-size: 12px; margin-top: 5px; }
 .mine-item-note { color: #d9762a; font-size: 12px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ===== 首页（模仿参考图结构） ===== */
+.home-page { padding-top: 4px; }
+.home-search {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 13px 18px; margin-bottom: 16px;
+  border: 1px solid var(--border); border-radius: 24px;
+  background: #f1eee8; color: #9a938a; font-size: 14px; text-align: left;
+}
+.home-search svg { flex: 0 0 auto; }
+.home-banner {
+  position: relative; border-radius: 16px; overflow: hidden; cursor: pointer;
+  height: 240px; margin-bottom: 22px; background: #2a2a2a; box-shadow: var(--shadow);
+}
+.home-banner > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.home-banner-ph { width: 100%; height: 100%; background: linear-gradient(135deg, #3a3a3a, #6a6a6a); }
+.home-banner-mask {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, rgba(0,0,0,.72) 0%, rgba(0,0,0,.32) 52%, rgba(0,0,0,.05) 100%);
+}
+.home-banner-copy {
+  position: absolute; left: 20px; bottom: 22px; max-width: 62%; color: #fff;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.home-banner-kicker {
+  align-self: flex-start; font-size: 12px; padding: 3px 10px; border-radius: 20px;
+  background: rgba(255,255,255,.2); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.home-banner-title { font-size: 22px; font-weight: 800; line-height: 1.3; text-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.home-banner-ep { font-size: 13px; color: rgba(255,255,255,.85); }
+.home-banner-play {
+  position: absolute; right: 20px; bottom: 22px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 11px 20px; border: none; border-radius: 24px;
+  background: #fff; color: #222; font-weight: 700; font-size: 14px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
+.home-banner-play:active { transform: scale(.96); }
+
+.home-section { margin-bottom: 22px; }
+.home-section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+.home-section-head h3 { margin: 0; font-size: 18px; font-weight: 800; }
+.home-section-head button {
+  display: flex; align-items: center; gap: 2px;
+  border: none; background: transparent; color: var(--muted); font-size: 13px; padding: 4px 0;
+}
+.home-continue {
+  display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.home-continue::-webkit-scrollbar { display: none; }
+.home-continue-card { flex: 0 0 132px; cursor: pointer; }
+.home-continue-card:active { opacity: .8; }
+.home-continue-cover {
+  width: 132px; height: 92px; border-radius: 10px; overflow: hidden; background: #eee;
+}
+.home-continue-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.home-continue-cover .cover-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 11px; }
+.home-continue-title {
+  margin-top: 7px; font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-continue-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.home-progress { height: 3px; border-radius: 3px; background: #e5e2dc; margin-top: 6px; overflow: hidden; }
+.home-progress i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+
+.home-feed-tabs {
+  display: flex; align-items: center; gap: 4px; margin-bottom: 14px;
+  border-bottom: 2px solid var(--border);
+}
+.home-feed-tabs > button:not(.home-refresh) {
+  border: none; background: transparent; color: var(--muted);
+  font-weight: 700; font-size: 15px; padding: 10px 14px;
+  border-bottom: 2px solid transparent; margin-bottom: -2px;
+}
+.home-feed-tabs > button.active:not(.home-refresh) { color: var(--accent); border-bottom-color: var(--accent); }
+.home-refresh { margin-left: auto; border: none; background: transparent; color: var(--muted); padding: 8px 6px; }
+.home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; }
+.home-heat { color: #e8663b; font-size: 12px; margin-top: 3px; }
+@media (max-width: 600px) {
+  .home-banner { height: 200px; }
+  .home-banner-title { font-size: 18px; }
+  .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+}

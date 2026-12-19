@@ -13,10 +13,10 @@ const EMPTY_TEXT = {
   reservations: '登录后可以预约',
 };
 
-export default function Mine({ onPlay, onGoBrowse }) {
+export default function Mine({ onPlay, onGoBrowse, initialTab = 'favorites' }) {
   const [status, setStatus] = useState('loading');
   const [account, setAccount] = useState(null);
-  const [tab, setTab] = useState('favorites');
+  const [tab, setTab] = useState(initialTab);
   const [rows, setRows] = useState([]);
   const [cloudHistory, setCloudHistory] = useState([]);
   const [cloudLoading, setCloudLoading] = useState(false);

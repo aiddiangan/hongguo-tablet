@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import Home from './pages/Home.jsx';
 import Browse from './pages/Browse.jsx';
 import Search from './pages/Search.jsx';
 import Mine from './pages/Mine.jsx';
@@ -13,6 +14,16 @@ function TabIcon({ name, active }) {
     stroke: 'currentColor', strokeWidth: active ? 2.2 : 1.8,
     strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
   };
+  if (name === 'home') {
+    return (
+      <svg {...common}>
+        <path d="M3.5 11.2 12 4l8.5 7.2" />
+        <path d="M5.5 10.2V20h13v-9.8"
+          fill={active ? 'currentColor' : 'none'} stroke={active ? 'none' : 'currentColor'} />
+        {!active && <path d="M9.5 20v-6h5v6" />}
+      </svg>
+    );
+  }
   if (name === 'browse') {
     return (
       <svg {...common}>
@@ -40,22 +51,25 @@ function TabIcon({ name, active }) {
 }
 
 const TABS = [
+  { key: 'home', label: '首页' },
   { key: 'browse', label: '浏览' },
   { key: 'search', label: '搜索' },
   { key: 'mine', label: '我的' },
 ];
 
 export default function App() {
-  const [tab, setTab] = useState('browse');
+  const [tab, setTab] = useState('home');
+  const [mineTab, setMineTab] = useState('favorites');
   const [playing, setPlaying] = useState(null); // { seriesId, episodes, startIndex, cover, title, badge, episodeCount }
   const [nativePlaying, setNativePlaying] = useState(false);
+  const playerOrigin = useRef('home'); // 进入播放器前的页面，返回时回到它
 
   // 原生播放页被用户退出（系统侧滑返回手势 / 返回键 / 左上角返回）时，
   // 回到首页「浏览」；否则 WebView 还停在黑底的播放 tab，再按返回就退出 APP 了。
   useEffect(() => {
     let hLeave = null, hPlaying = null;
     try {
-      hLeave = onLeave(() => { setNativePlaying(false); setTab('browse'); });
+      hLeave = onLeave(() => { setNativePlaying(false); setTab('home'); });
     } catch (_) { /* 非原生环境忽略 */ }
     try {
       // 播放页是半透明窗口，起来后把宿主页面压成纯黑：屏幕旋转过渡、
@@ -74,6 +88,7 @@ export default function App() {
   }, [nativePlaying]);
 
   const openPlayer = useCallback((seriesId, episodes, startIndex, meta = {}) => {
+    if (tab !== 'player') playerOrigin.current = tab;
     setPlaying({
       seriesId, episodes, startIndex,
       seriesTitle: meta.title || '',
@@ -82,25 +97,36 @@ export default function App() {
       episodeCount: meta.episodeCount || 0,
     });
     setTab('player');
-  }, []);
+  }, [tab]);
 
-  const backFromPlayer = useCallback(() => setTab('browse'), []);
+  const backFromPlayer = useCallback(() => setTab(playerOrigin.current), []);
   const goMineFromPlayer = useCallback(() => setTab('mine'), []);
   const goBrowse = useCallback(() => setTab('browse'), []);
+  const goSearch = useCallback(() => setTab('search'), []);
+  // 首页「继续观看 → 全部」直接进「我的」页的历史 tab
+  const goHistory = useCallback(() => { setMineTab('history'); setTab('mine'); }, []);
+  const onTabClick = useCallback((key) => {
+    if (key === 'mine') setMineTab('favorites');
+    setTab(key);
+  }, []);
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <div className="brand" onClick={() => setTab('browse')}>
-          <img className="brand-mark" src={appIcon} alt="绿果叶子" />
-          <span>绿果叶子</span>
-        </div>
-      </header>
+      {/* 顶部品牌栏只在首页显示，其它页面（浏览/搜索/我的）不再重复展示 */}
+      {tab === 'home' && (
+        <header className="app-header">
+          <div className="brand" onClick={() => setTab('home')}>
+            <img className="brand-mark" src={appIcon} alt="绿果叶子" />
+            <span>绿果叶子</span>
+          </div>
+        </header>
+      )}
 
       <main className="app-main">
+        {tab === 'home' && <Home onPlay={openPlayer} onSearch={goSearch} onGoHistory={goHistory} />}
         {tab === 'browse' && <Browse onPlay={openPlayer} />}
         {tab === 'search' && <Search onPlay={openPlayer} />}
-        {tab === 'mine' && <Mine onPlay={openPlayer} onGoBrowse={goBrowse} />}
+        {tab === 'mine' && <Mine onPlay={openPlayer} onGoBrowse={goBrowse} initialTab={mineTab} />}
         {tab === 'player' && <Player session={playing} onBack={backFromPlayer} onGoMine={goMineFromPlayer} />}
       </main>
 
@@ -110,7 +136,7 @@ export default function App() {
             <button
               key={item.key}
               className={`bottom-tab ${tab === item.key ? 'active' : ''}`}
-              onClick={() => setTab(item.key)}
+              onClick={() => onTabClick(item.key)}
               aria-current={tab === item.key ? 'page' : undefined}
             >
               <TabIcon name={item.key} active={tab === item.key} />
