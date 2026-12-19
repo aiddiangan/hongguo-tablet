@@ -127,7 +127,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
       // 成功后原生会把 Cookie 通过 douyinLoginResult 事件回传。
       setQrStatus('正在打开抖音授权页…');
       try {
-        const url = startDouyinLogin();
+        const url = await startDouyinLogin();
         await openDouyinLogin(url);
         setQrStatus('已打开抖音授权页。请用抖音 App 扫码并在手机上同意授权。');
       } catch (e) {

@@ -148,8 +148,23 @@ function clearProfile() {
 // 官网对带 Accept-Encoding:gzip 的请求会返回 gzip 字节；原生 CapacitorHttp
 // responseType:'text' 不支持自动解压，会拿到乱码。这里显式要求 identity，
 // 兼容已压缩的响应。
-async function webRequest(url, referer = `${WEB_BASE}/`) {
-  const header = cookieHeader();
+function decodeMaybeGzip(raw) {
+  let text = raw;
+  try {
+    const bytes = new Uint8Array([...raw].map(ch => ch.charCodeAt(0) & 255));
+    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      text = new TextDecoder().decode(gunzipSync(bytes));
+    }
+  } catch (_) { /* 非 gzip 走原样 */ }
+  return text;
+}
+
+// 字节风控拦截时返回的是 HTML 验证页（<html ... data-sdk-glu），不是 JSON。
+// 用一个干净的公开请求重试一次，避免残留 Cookie / 设备头触发风控。
+const CLEAN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+async function webRequest(url, referer = `${WEB_BASE}/`, useCookie = true) {
+  const header = useCookie ? cookieHeader() : '';
   const res = await axios.get(url, {
     headers: {
       'User-Agent': WEB_UA, Referer: referer,
@@ -163,26 +178,36 @@ async function webRequest(url, referer = `${WEB_BASE}/`) {
     transformResponse: [],
   });
   absorbHeaders(res.headers);
-  let raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
+  const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
   if (!raw.trim()) throw new Error('红果网页登录响应为空');
-  // 万一对方仍返回 gzip（部分 CDN 节点忽略 identity），本地解压后再解析。
-  let text = raw;
-  try {
-    const bytes = new Uint8Array([...raw].map(ch => ch.charCodeAt(0) & 255));
-    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-      text = new TextDecoder().decode(gunzipSync(bytes));
-    }
-  } catch (_) { /* 非 gzip 走原样 */ }
+  let text = decodeMaybeGzip(raw);
+  // 命中 HTML 验证页：清掉本次带的 Cookie，用干净头重试一次。
+  if (/^\s*<(!doctype|html|script|head)\b/i.test(text)) {
+    try {
+      const retry = await axios.get(url, {
+        headers: {
+          'User-Agent': CLEAN_UA, Referer: referer,
+          Accept: 'application/json, text/javascript, */*',
+          'Accept-Encoding': 'identity',
+        },
+        timeout: 15000,
+        transformResponse: [],
+      });
+      absorbHeaders(retry.headers);
+      const r2 = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data || {});
+      if (r2.trim()) text = decodeMaybeGzip(r2);
+    } catch (_) { /* 重试失败保留原文本，走下面的报错 */ }
+  }
   try { return JSON.parse(text); }
   catch (_) {
     throw new Error('红果网页登录响应格式异常（' + text.slice(0, 60).replace(/\s+/g, ' ') + '）');
   }
 }
 
-function webJson(pathname, params = {}, referer = `${WEB_BASE}/`) {
+function webJson(pathname, params = {}, referer = `${WEB_BASE}/`, useCookie = true) {
   const url = new URL(pathname, WEB_BASE);
   for (const [name, value] of Object.entries({ ...WEB_QUERY, ...params })) url.searchParams.set(name, String(value));
-  return webRequest(url.href, referer);
+  return webRequest(url.href, referer, useCookie);
 }
 
 /** 读取登录态：先用本机昵称缓存秒开，再向官网验证 Cookie 是否仍有效。 */
@@ -201,7 +226,8 @@ export async function getStatus() {
 
 /** 获取红果扫码登录二维码；Cookie 由原生层保存，下次启动自动恢复。 */
 export async function startLogin() {
-  const qr = parseQr(await webJson('/passport/web/get_qrcode/', { next: `${WEB_BASE}/` }));
+  // 获取二维码是公开接口，不带任何 Cookie，避免残留登录态触发风控验证页。
+  const qr = parseQr(await webJson('/passport/web/get_qrcode/', { next: `${WEB_BASE}/` }, `${WEB_BASE}/`, false));
   login = { id: String(Date.now()), token: qr.token, expiresAt: Date.now() + qr.expiresIn * 1000 };
   return { loginId: login.id, image: qr.image, expiresIn: qr.expiresIn };
 }
@@ -227,8 +253,10 @@ function randomHex(len) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('').slice(0, len);
 }
 
-/** 生成抖音授权页 URL（WebView 加载后自带二维码+轮询+跳转）。 */
-export function startDouyinLogin() {
+/** 获取抖音授权页 URL（WebView 加载后自带二维码+轮询+跳转）。
+ *  不能直接把 get_qrcode 接口地址丢给 WebView：接口返回的是 JSON（含 base64
+ *  二维码），WebView 会把这串文本渲染成乱码。必须先请求接口取出 qrcode_index_url。 */
+export async function startDouyinLogin() {
   const state = 'hongguo_pc_' + randomHex(64);
   const next = `${WEB_BASE}#next=%2F`;
   const params = {
@@ -252,7 +280,14 @@ export function startDouyinLogin() {
   };
   const url = new URL(DOUYIN_OAUTH);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
-  return url.href;
+  const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
+  const data = (payload && payload.data) ? payload.data : payload;
+  const authUrl = String((data && data.qrcode_index_url) || '').trim();
+  const token = String((data && data.token) || '').trim();
+  if (!authUrl || !token || !/^https:\/\/open\.douyin\.com\//i.test(authUrl)) {
+    throw new Error('抖音授权页地址获取失败，请重试');
+  }
+  return authUrl;
 }
 
 /** 把抖音登录页 WebView 回传的 Cookie 存进 CookieJar（并写入原生 Http Cookie 管理器）。
