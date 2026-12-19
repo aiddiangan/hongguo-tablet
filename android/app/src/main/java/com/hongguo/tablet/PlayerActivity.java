@@ -28,6 +28,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
@@ -493,10 +494,21 @@ public class PlayerActivity extends AppCompatActivity {
                         }
                         try {
                             JSONObject o = new JSONObject(json == null ? "{}" : json);
-                            favButton.setText(o.optBoolean("favorite", false) ? "★ 已收藏" : "☆ 收藏");
+                            applyFavoriteVisual(o.optBoolean("favorite", false));
                         } catch (Exception ignore) { }
                     }));
         } catch (Throwable ignore) { }
+    }
+
+    /** 收藏按钮外观：收藏后高亮变色，未收藏恢复默认，用户一眼能看出状态。 */
+    private void applyFavoriteVisual(boolean on) {
+        if (favButton == null) return;
+        favButton.setText(on ? "★ 已收藏" : "☆ 收藏");
+        favButton.setTextColor(on ? Color.parseColor("#FFD54F") : Color.WHITE);
+    }
+
+    private void showToast(String msg) {
+        try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignore) { }
     }
 
     /** 原生播放页的收藏按钮：交给 WebView 里的官方账号接口执行，结果回写按钮。 */
@@ -517,16 +529,25 @@ public class PlayerActivity extends AppCompatActivity {
                         if (json != null && json.startsWith("\"")) {
                             try { json = new JSONTokener(json).nextValue().toString(); } catch (Exception ignore) { }
                         }
-                        String text = "☆ 收藏";
                         try {
                             JSONObject o = new JSONObject(json == null ? "{}" : json);
-                            if (o.optBoolean("goMine", false)) text = "请先登录";
-                            else if (o.optBoolean("favorite", false)) text = "★ 已收藏";
-                        } catch (Exception ignore) { }
-                        favButton.setText(text);
+                            if (o.optBoolean("goMine", false)) {
+                                showToast("请先登录红果账号再收藏");
+                                applyFavoriteVisual(false);
+                            } else if (o.has("error")) {
+                                showToast("收藏失败：" + o.optString("error"));
+                            } else if (o.has("favorite")) {
+                                boolean on = o.optBoolean("favorite", false);
+                                applyFavoriteVisual(on);
+                                showToast(on ? "已加入红果收藏" : "已取消收藏");
+                            } else {
+                                showToast("收藏状态未确认，请重试");
+                            }
+                        } catch (Exception ignore) { showToast("收藏状态未确认，请重试"); }
                     }));
         } catch (Throwable ignore) {
             favButton.setEnabled(true);
+            showToast("收藏暂不可用，请重试");
         }
     }
 

@@ -1,6 +1,7 @@
 // 观看历史：按剧去重存 localStorage，只保留最近观看的若干部。
 // 记录里缓存分集列表，点历史卡片可以「秒开续播」，不必先等接口重新拉分集。
 const KEY = 'greenleaf_history_v1';
+const HIDDEN_KEY = 'greenleaf_hidden_history_v1';
 const MAX = 80;
 
 function readAll() {
@@ -68,3 +69,33 @@ export function removeHistory(seriesId) {
 }
 
 export function clearHistory() { writeAll({}); }
+
+/** 红果云端历史不能从服务端删除，这里记录「本地隐藏」的剧号，让云端条目也能被移除。 */
+function readHidden() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) { return []; }
+}
+
+export function listHiddenHistory() { return readHidden(); }
+
+/** 删除一条历史（本地或云端）：本地彻底移除，云端加入隐藏名单。 */
+export function removeAnyHistory(seriesId) {
+  const id = String(seriesId || '');
+  if (!id) return;
+  removeHistory(id);
+  const hidden = readHidden();
+  if (!hidden.includes(id)) {
+    hidden.push(id);
+    try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(hidden.slice(-500))); } catch (_) { /* 忽略 */ }
+  }
+}
+
+/** 清空全部：本地记录清空，同时把当前所有云端条目加入隐藏名单。 */
+export function clearAllHistory(cloudIds = []) {
+  writeAll({});
+  const hidden = readHidden();
+  const merged = new Set([...hidden, ...cloudIds.map(String).filter(Boolean)]);
+  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...merged].slice(-500))); } catch (_) { /* 忽略 */ }
+}

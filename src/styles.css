@@ -187,11 +187,14 @@ body.native-playing { background: #000 !important; }
 }
 .hist-badge.loading-badge { left: 6px; right: auto; top: 6px; bottom: auto; background: var(--accent); }
 .hist-badge.cloud-badge { left: 6px; right: auto; top: 6px; bottom: auto; background: var(--accent); }
+/* 编辑态下把「红果」角标移到右上，避免挡住左上角的删除按钮 */
+.hist-badge.cloud-badge.shifted { left: auto; right: 6px; top: auto; bottom: 6px; }
 .hist-cloud-hint { background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
 .hist-cloud-hint.error { background: #fff3f4; color: #c33; }
 .hist-del {
-  position: absolute; left: 6px; top: 6px; width: 28px; height: 28px; border: none;
-  border-radius: 50%; background: rgba(0,0,0,0.68); color: #fff; font-size: 14px;
+  position: absolute; left: 6px; top: 6px; width: 30px; height: 30px; border: none; z-index: 3;
+  border-radius: 50%; background: #e6455b; color: #fff; font-size: 16px; font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.35); line-height: 30px;
 }
 .hist-title { margin-top: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .hist-progress { margin-top: 4px; font-size: 12.5px; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

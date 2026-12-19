@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { getEpisodes } from '../api.js';
 import {
-  listHistory, recordHistory, updateHistoryEpisodes, removeHistory, clearHistory,
+  listHistory, recordHistory, updateHistoryEpisodes, removeAnyHistory, clearAllHistory,
+  listHiddenHistory,
 } from '../history.js';
 
 const TABS = [
@@ -29,22 +30,31 @@ export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoad
   const [editing, setEditing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [opening, setOpening] = useState('');
+  const [hidden, setHidden] = useState([]);
+  const pressTimer = useRef(null);
+  const longPressed = useRef(false);
 
-  const refresh = () => setItems(listHistory());
+  const refresh = () => { setItems(listHistory()); setHidden(listHiddenHistory()); };
   useEffect(() => { refresh(); }, []);
 
-  // 本地记录 + 红果云端记录合并，按 seriesId 去重（云端优先），云端标记为不可删除。
+  // 本地记录 + 红果云端记录合并，按 seriesId 去重（云端优先），并过滤掉本地隐藏的条目。
   const merged = useMemo(() => {
+    const hiddenSet = new Set((hidden || []).map(String));
     const map = new Map();
-    for (const h of items) map.set(h.seriesId, { ...h, cloud: false });
+    for (const h of items) {
+      if (hiddenSet.has(String(h.seriesId))) continue;
+      map.set(h.seriesId, { ...h, cloud: false });
+    }
     for (const h of (cloudItems || [])) {
+      const id = String(h.seriesId);
+      if (hiddenSet.has(id)) continue;
       const prev = map.get(h.seriesId);
       // 本地有进度时以本地为准（本地更新更即时），否则用云端条目。
       map.set(h.seriesId, prev ? { ...h, current: prev.current || h.current,
         episodes: prev.episodes, total: prev.total || h.total, cloud: true } : { ...h, cloud: true });
     }
     return [...map.values()];
-  }, [items, cloudItems]);
+  }, [items, cloudItems, hidden]);
 
   const shown = useMemo(() => {
     let arr = merged.filter(h => tab === 'all'
@@ -97,8 +107,23 @@ export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoad
 
   const del = (e, id) => {
     e.stopPropagation();
-    removeHistory(id);
+    removeAnyHistory(id);
     refresh();
+  };
+
+  // 长按卡片进入编辑模式（和点「编辑」一样），手指一动就取消，避免误触。
+  const startPress = (h) => {
+    longPressed.current = false;
+    clearTimeout(pressTimer.current);
+    pressTimer.current = setTimeout(() => {
+      longPressed.current = true;
+      setEditing(true);
+    }, 550);
+  };
+  const cancelPress = () => { clearTimeout(pressTimer.current); };
+  const onCardClick = (h) => {
+    if (longPressed.current) { longPressed.current = false; return; }
+    openItem(h);
   };
 
   return (
@@ -137,11 +162,11 @@ export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoad
 
       {editing && (
         <div className="hist-edit-bar">
-          <span className="muted">点封面左上角 ✕ 可删除单条记录</span>
+          <span className="muted">点封面左上角 ✕ 可删除单条记录（含红果云端）</span>
           {confirmClear ? (
             <span className="confirm">
               确定清空全部记录？
-              <button className="danger" onClick={() => { clearHistory(); refresh(); setConfirmClear(false); }}>确定</button>
+              <button className="danger" onClick={() => { clearAllHistory(shown.map(h => h.seriesId)); refresh(); setConfirmClear(false); }}>确定</button>
               <button onClick={() => setConfirmClear(false)}>取消</button>
             </span>
           ) : (
@@ -160,15 +185,19 @@ export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoad
       ) : (
         <div className="hist-grid">
           {shown.map(h => (
-            <div key={h.seriesId} className="hist-card" onClick={() => openItem(h)}>
+            <div key={h.seriesId} className="hist-card"
+              onClick={() => onCardClick(h)}
+              onTouchStart={() => startPress(h)} onTouchEnd={cancelPress}
+              onTouchMove={cancelPress} onTouchCancel={cancelPress}
+              onContextMenu={(e) => { e.preventDefault(); setEditing(true); }}>
               <div className="hist-cover">
                 {h.cover
                   ? <img src={h.cover} alt={h.title || ''} loading="lazy" />
                   : <div className="cover-ph">暂无封面</div>}
                 {h.badge && <span className="hist-badge">{h.badge}</span>}
-                {h.cloud && <span className="hist-badge cloud-badge">红果</span>}
+                {h.cloud && <span className={'hist-badge cloud-badge' + (editing ? ' shifted' : '')}>红果</span>}
                 {opening === h.seriesId && <span className="hist-badge loading-badge">加载中…</span>}
-                {editing && !h.cloud && (
+                {editing && (
                   <button className="hist-del" onClick={(e) => del(e, h.seriesId)} aria-label="删除">✕</button>
                 )}
               </div>
