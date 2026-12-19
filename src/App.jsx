@@ -1,7 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import Browse from './pages/Browse.jsx';
 import Search from './pages/Search.jsx';
-import History from './pages/History.jsx';
 import Mine from './pages/Mine.jsx';
 import Player from './pages/Player.jsx';
 import { onLeave, onPlaying } from './video-opener.js';
@@ -48,6 +47,7 @@ export default function App() {
 
   const backFromPlayer = useCallback(() => setTab('browse'), []);
   const goMineFromPlayer = useCallback(() => setTab('mine'), []);
+  const goBrowse = useCallback(() => setTab('browse'), []);
 
   return (
     <div className="app-shell">
@@ -59,7 +59,6 @@ export default function App() {
         <nav className="app-nav">
           <button className={tab === 'browse' ? 'active' : ''} onClick={() => setTab('browse')}>浏览</button>
           <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>搜索</button>
-          <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>历史</button>
           <button className={tab === 'mine' ? 'active' : ''} onClick={() => setTab('mine')}>我的</button>
         </nav>
       </header>
@@ -67,8 +66,7 @@ export default function App() {
       <main className="app-main">
         {tab === 'browse' && <Browse onPlay={openPlayer} />}
         {tab === 'search' && <Search onPlay={openPlayer} />}
-        {tab === 'history' && <History onPlay={openPlayer} onGoBrowse={() => setTab('browse')} />}
-        {tab === 'mine' && <Mine onPlay={openPlayer} />}
+        {tab === 'mine' && <Mine onPlay={openPlayer} onGoBrowse={goBrowse} />}
         {tab === 'player' && <Player session={playing} onBack={backFromPlayer} onGoMine={goMineFromPlayer} />}
       </main>
       {nativePlaying && <div className="native-backdrop" aria-hidden="true" />}

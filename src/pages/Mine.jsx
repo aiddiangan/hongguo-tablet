@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getEpisodes } from '../api.js';
+import History from './History.jsx';
 import {
   getStatus, startLogin, pollLogin, cancelLogin, logout, getFollowing, getReservations,
   sendSmsCode, loginWithSms, continueSmsVerification, getFavorites,
@@ -11,7 +12,7 @@ const EMPTY_TEXT = {
   reservations: '登录后可以预约',
 };
 
-export default function Mine({ onPlay }) {
+export default function Mine({ onPlay, onGoBrowse }) {
   const [status, setStatus] = useState('loading');
   const [account, setAccount] = useState(null);
   const [tab, setTab] = useState('favorites');
@@ -186,7 +187,7 @@ export default function Mine({ onPlay }) {
 
   const switchTab = (next) => {
     setTab(next); setRows([]);
-    if (status === 'signed-in') loadList(next);
+    if (status === 'signed-in' && next !== 'history') loadList(next);
   };
 
   const openRow = async (row) => {
@@ -217,7 +218,15 @@ export default function Mine({ onPlay }) {
   return (
     <div className="page mine-page">
       {status === 'signed-out' ? (
-        <div className="mine-login">
+        <>
+          <div className="mine-tabs mine-outer-tabs">
+            <button className={tab === 'history' ? '' : 'active'} onClick={() => switchTab('favorites')}>红果登录</button>
+            <button className={tab === 'history' ? 'active' : ''} onClick={() => switchTab('history')}>历史</button>
+          </div>
+          {tab === 'history' ? (
+            <History onPlay={onPlay} onGoBrowse={onGoBrowse} />
+          ) : (
+          <div className="mine-login">
           <div className="mine-login-tabs">
             <button className={loginMode === 'qr' ? 'active' : ''} onClick={() => switchLoginMode('qr')}>红果扫码</button>
             <button className={loginMode === 'sms' ? 'active' : ''} onClick={() => switchLoginMode('sms')}>短信登录</button>
@@ -275,7 +284,9 @@ export default function Mine({ onPlay }) {
             {error && <div className="alert">{error}</div>}
             <p className="mine-note">登录状态由后端保存，下次启动自动恢复。</p>
           </div>
-        </div>
+          </div>
+          )}
+        </>
       ) : (
         <>
           <div className="mine-identity">
@@ -290,8 +301,13 @@ export default function Mine({ onPlay }) {
             <button className={tab === 'favorites' ? 'active' : ''} onClick={() => switchTab('favorites')}>收藏</button>
             <button className={tab === 'following' ? 'active' : ''} onClick={() => switchTab('following')}>追更</button>
             <button className={tab === 'reservations' ? 'active' : ''} onClick={() => switchTab('reservations')}>预约</button>
-            <button className="mine-refresh" onClick={() => loadList(tab)} disabled={loading}>{loading ? '同步中…' : '刷新'}</button>
+            <button className={tab === 'history' ? 'active' : ''} onClick={() => switchTab('history')}>历史</button>
+            <button className="mine-refresh" onClick={() => loadList(tab)} disabled={loading || tab === 'history'}>{loading ? '同步中…' : '刷新'}</button>
           </div>
+          {tab === 'history' ? (
+            <History onPlay={onPlay} onGoBrowse={onGoBrowse} />
+          ) : (
+          <>
           {error && <div className="alert">{error}</div>}
           {loading && rows.length === 0 ? (
             <div className="loading">正在同步红果云端数据…</div>
@@ -321,6 +337,8 @@ export default function Mine({ onPlay }) {
                 </div>
               ))}
             </div>
+          )}
+          </>
           )}
         </>
       )}
