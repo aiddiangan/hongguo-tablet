@@ -3,7 +3,7 @@
 import axios from './shims/axios.js';
 import { CapacitorCookies } from '@capacitor/core';
 import { Buffer } from 'buffer';
-import { gzipSync } from 'fflate';
+import { gzipSync, gunzipSync } from 'fflate';
 import appSource from './native/app-source.bundle.js';
 
 const { signedAccountRequest, getAccountIdentity, requestJson, preserveLargeJsonIntegers } = appSource;
@@ -145,6 +145,9 @@ function clearProfile() {
   try { localStorage.removeItem(PROFILE_KEY); } catch (_) { /* 忽略 */ }
 }
 
+// 官网对带 Accept-Encoding:gzip 的请求会返回 gzip 字节；原生 CapacitorHttp
+// responseType:'text' 不支持自动解压，会拿到乱码。这里显式要求 identity，
+// 兼容已压缩的响应。
 async function webRequest(url, referer = `${WEB_BASE}/`) {
   const header = cookieHeader();
   const res = await axios.get(url, {
@@ -152,16 +155,28 @@ async function webRequest(url, referer = `${WEB_BASE}/`) {
       'User-Agent': WEB_UA, Referer: referer,
       ...(url.startsWith(WEB_BASE) ? { Origin: WEB_BASE } : {}),
       Accept: 'application/json, text/javascript',
+      'Accept-Encoding': 'identity',
+      'Cache-Control': 'no-cache',
       ...(header ? { Cookie: header } : {}),
     },
     timeout: 15000,
     transformResponse: [],
   });
   absorbHeaders(res.headers);
-  const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
+  let raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
   if (!raw.trim()) throw new Error('红果网页登录响应为空');
-  try { return JSON.parse(raw); }
-  catch (_) { throw new Error('红果网页登录响应格式异常'); }
+  // 万一对方仍返回 gzip（部分 CDN 节点忽略 identity），本地解压后再解析。
+  let text = raw;
+  try {
+    const bytes = new Uint8Array([...raw].map(ch => ch.charCodeAt(0) & 255));
+    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      text = new TextDecoder().decode(gunzipSync(bytes));
+    }
+  } catch (_) { /* 非 gzip 走原样 */ }
+  try { return JSON.parse(text); }
+  catch (_) {
+    throw new Error('红果网页登录响应格式异常（' + text.slice(0, 60).replace(/\s+/g, ' ') + '）');
+  }
 }
 
 function webJson(pathname, params = {}, referer = `${WEB_BASE}/`) {

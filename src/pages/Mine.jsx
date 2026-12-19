@@ -119,12 +119,14 @@ export default function Mine({ onPlay, onGoBrowse }) {
   const beginQr = async () => {
     stopPoll();
     const token = ++generation.current;
-    setError(''); setQr(null); setQrStatus('正在获取红果登录二维码…');
+    setError(''); setQr(null); setQrStatus('正在获取登录二维码…');
     try {
       const result = await startLogin();
       if (token !== generation.current) return;
       setQr(result);
-      setQrStatus(`请用手机红果 App 扫码，并在手机上确认登录。二维码约 ${result.expiresIn} 秒有效。`);
+      setQrStatus(loginMode === 'douyin'
+        ? `请用抖音 App 扫码，在手机上同意授权。二维码约 ${result.expiresIn} 秒有效。`
+        : `请用手机红果短剧 App 或抖音 App 扫码，并在手机上确认登录。二维码约 ${result.expiresIn} 秒有效。`);
       pollTimer.current = setTimeout(() => poll(result.loginId, token), 1000);
     } catch (e) {
       if (token !== generation.current) return;
@@ -259,18 +261,28 @@ export default function Mine({ onPlay, onGoBrowse }) {
           <div className="mine-login">
           <div className="mine-login-tabs">
             <button className={loginMode === 'qr' ? 'active' : ''} onClick={() => switchLoginMode('qr')}>红果扫码</button>
+            <button className={loginMode === 'douyin' ? 'active' : ''} onClick={() => switchLoginMode('douyin')}>抖音扫码</button>
             <button className={loginMode === 'sms' ? 'active' : ''} onClick={() => switchLoginMode('sms')}>短信登录</button>
           </div>
           <div className="mine-login-card">
-            {loginMode === 'qr' ? (
+            {loginMode === 'qr' || loginMode === 'douyin' ? (
               <>
-                <p>用「红果短剧」App 的扫一扫扫描二维码，在手机上确认后即可登录。</p>
-                <p className="mine-warn">只能用「红果短剧」App 扫码，不能用「红果漫画」或抖音、微信等其它 App（会提示“不支持此二维码”）。</p>
-                <p className="mine-warn">华为纯血鸿蒙 (HarmonyOS NEXT) 的红果短剧 App 暂时扫不了，会提示不支持，请改用抖音扫码或手机号登录。</p>
+                {loginMode === 'douyin' ? (
+                  <>
+                    <p>用「抖音」App 扫描二维码，在手机上同意授权后即可登录（和红果官网的“抖音登录”一样）。</p>
+                    <p className="mine-warn">登录的是这个抖音账号关联的红果账号；平时用手机号登录红果的，历史和收藏可能不在这个账号上。</p>
+                    <p className="mine-qr-tip">打开抖音 App → 首页左上角 / 搜索栏右侧的扫一扫</p>
+                  </>
+                ) : (
+                  <>
+                    <p>用「红果短剧」App 或「抖音」App 的扫一扫扫描二维码，在手机上确认后即可登录。</p>
+                    <p className="mine-warn">官网二维码现在统一要求用「抖音」App 扫码验证；若红果 App 扫不出，请切到「抖音扫码」或用手机号登录。</p>
+                    <p className="mine-warn">华为纯血鸿蒙 (HarmonyOS NEXT) 的 App 暂时扫不了，请改用抖音扫码或手机号登录。</p>
+                  </>
+                )}
                 {qr?.image ? (
                   <>
-                    <div className="mine-qr"><img src={qr.image} alt="红果登录二维码" /></div>
-                    <p className="mine-qr-tip">打开红果短剧 App → 我的 → 右上角扫一扫</p>
+                    <div className="mine-qr"><img src={qr.image} alt="登录二维码" /></div>
                     <button className="mine-btn" onClick={cancelQr}>取消扫码</button>
                   </>
                 ) : (
