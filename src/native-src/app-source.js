@@ -1097,4 +1097,25 @@ async function getAccountIdentity() {
     return { device_id: identity.device_id, iid: identity.iid, cdid: identity.cdid };
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+// 红果网页登录接口（get_qrcode / check_qrconnect / 账号信息）走的不是签名接口，
+// 而是 hongguoduanju.com 的网页 Cookie。字节风控（data-sdk-glu 验证页）会拦截
+// 没有任何设备画像的裸请求。参考 hongguo-player 的做法：把已注册的匿名设备身份
+// 转成一套真实设备 Cookie 带上，让请求看起来像一台真实设备，从而绕过风控。
+async function getWebDeviceCookies() {
+    const identity = await playbackDevice.getPlaybackDevice(requestJson);
+    const csrf = (typeof crypto !== 'undefined' && crypto.randomBytes)
+        ? crypto.randomBytes(16).toString('hex')
+        : Math.floor(Math.random() * 0xffffffffffffffff).toString(16).padStart(16, '0');
+    const pairs = [
+        ['passport_csrf_token', csrf],
+        ['passport_csrf_token_default', csrf],
+        ['store-region-src', 'did'],
+        ['store-region', 'cn'],
+        ['install_id', identity.iid],
+        ['device_id', identity.device_id],
+        ['cdid', identity.cdid],
+    ];
+    return pairs.map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, getWebDeviceCookies, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

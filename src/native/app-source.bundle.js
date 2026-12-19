@@ -5974,7 +5974,21 @@ var require_app_source = __commonJS({
       if (!identity?.device_id || !identity?.iid || !identity?.cdid) throw new Error("\u8D26\u53F7\u8BBE\u5907\u8EAB\u4EFD\u65E0\u6548");
       return { device_id: identity.device_id, iid: identity.iid, cdid: identity.cdid };
     }
-    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+    async function getWebDeviceCookies() {
+      const identity = await playbackDevice.getPlaybackDevice(requestJson);
+      const csrf = typeof crypto !== "undefined" && crypto.randomBytes ? crypto.randomBytes(16).toString("hex") : Math.floor(Math.random() * 18446744073709552e3).toString(16).padStart(16, "0");
+      const pairs = [
+        ["passport_csrf_token", csrf],
+        ["passport_csrf_token_default", csrf],
+        ["store-region-src", "did"],
+        ["store-region", "cn"],
+        ["install_id", identity.iid],
+        ["device_id", identity.device_id],
+        ["cdid", identity.cdid]
+      ];
+      return pairs.map(([k, v]) => `${k}=${v}`).join("; ");
+    }
+    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, getWebDeviceCookies, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
   }
 });
 export default require_app_source();

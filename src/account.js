@@ -6,7 +6,7 @@ import { Buffer } from 'buffer';
 import { gzipSync, gunzipSync } from 'fflate';
 import appSource from './native/app-source.bundle.js';
 
-const { signedAccountRequest, getAccountIdentity, requestJson, preserveLargeJsonIntegers } = appSource;
+const { signedAccountRequest, getAccountIdentity, getWebDeviceCookies, requestJson, preserveLargeJsonIntegers } = appSource;
 
 const WEB_BASE = 'https://hongguoduanju.com';
 const WEB_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -159,12 +159,29 @@ function decodeMaybeGzip(raw) {
   return text;
 }
 
-// 字节风控拦截时返回的是 HTML 验证页（<html ... data-sdk-glu），不是 JSON。
-// 用一个干净的公开请求重试一次，避免残留 Cookie / 设备头触发风控。
-const CLEAN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-  + '(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+// 字节风控（data-sdk-glu 验证页）会拦截没有任何设备画像的裸请求。参考
+// hongguo-player：网页登录接口要带一套真实设备 Cookie（install_id / device_id /
+// cdid / passport_csrf_token / store-region-src=did），让请求看起来像一台真实设备。
+let webDeviceCookie = '';
+async function deviceCookie() {
+  if (webDeviceCookie) return webDeviceCookie;
+  try {
+    webDeviceCookie = await getWebDeviceCookies();
+  } catch (_) {
+    webDeviceCookie = ''; // 设备注册失败时退回空，交给下面的重试兜底
+  }
+  return webDeviceCookie;
+}
+
+function isRiskPage(text) {
+  return /^\s*<(!doctype|html|script|head)\b/i.test(text) || /data-sdk-glu|captcha|verify_center/i.test(text);
+}
+
 async function webRequest(url, referer = `${WEB_BASE}/`, useCookie = true) {
-  const header = useCookie ? cookieHeader() : '';
+  const device = await deviceCookie();
+  const session = useCookie ? cookieHeader() : '';
+  // 设备 Cookie 打底，登录态 Cookie 追加在后面（同名以登录态为准）。
+  const header = [device, session].filter(Boolean).join('; ');
   const res = await axios.get(url, {
     headers: {
       'User-Agent': WEB_UA, Referer: referer,
@@ -181,14 +198,18 @@ async function webRequest(url, referer = `${WEB_BASE}/`, useCookie = true) {
   const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
   if (!raw.trim()) throw new Error('红果网页登录响应为空');
   let text = decodeMaybeGzip(raw);
-  // 命中 HTML 验证页：清掉本次带的 Cookie，用干净头重试一次。
-  if (/^\s*<(!doctype|html|script|head)\b/i.test(text)) {
+  // 命中风控验证页：换一个全新设备 Cookie 重试一次。
+  if (isRiskPage(text)) {
     try {
+      webDeviceCookie = ''; // 强制重新生成，避免坏 Cookie 反复触发风控
+      const fresh = await deviceCookie();
       const retry = await axios.get(url, {
         headers: {
-          'User-Agent': CLEAN_UA, Referer: referer,
+          'User-Agent': WEB_UA, Referer: referer,
+          ...(url.startsWith(WEB_BASE) ? { Origin: WEB_BASE } : {}),
           Accept: 'application/json, text/javascript, */*',
           'Accept-Encoding': 'identity',
+          ...(fresh ? { Cookie: fresh } : {}),
         },
         timeout: 15000,
         transformResponse: [],
@@ -235,13 +256,16 @@ export async function startLogin() {
 export function cancelLogin() { login = null; }
 
 // ---------------------------------------------------------------------------
-// 抖音扫码登录：与红果扫码完全不同的 OAuth 协议。
+// 抖音扫码登录：与红果扫码完全不同的 OAuth 协议，参考 hongguo-player 的纯 HTTP 方案。
 // 二维码来自 open.douyin.com/oauth/get_qrcode/（need_logo=true，带抖音 logo），
-// 扫码确认后必须在 WebView 里跳授权链、最终跳回红果官网种登录态；
-// 这里只负责生成授权页 URL，并把 WebView 回传的 Cookie 存进 CookieJar。
+// 直接显示在 App 内；用 token 轮询 oauth/check_qrcode/，扫码确认后返回指向红果、
+// 带 code 的 redirect_url；用 HTTP 客户端跟随这个跳转，红果用 code 换取登录态并
+// Set-Cookie，收集 Cookie 即完成登录。全程不需要 WebView。
 // ---------------------------------------------------------------------------
 const DOUYIN_OAUTH = 'https://open.douyin.com/oauth/get_qrcode/';
+const DOUYIN_CHECK = 'https://open.douyin.com/oauth/check_qrcode/';
 const DOUYIN_CLIENT_KEY = 'awq615vmv7onbdx9';
+let douyinLogin = null;
 
 function randomHex(len) {
   const bytes = new Uint8Array(Math.ceil(len / 2));
@@ -253,13 +277,8 @@ function randomHex(len) {
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('').slice(0, len);
 }
 
-/** 获取抖音授权页 URL（WebView 加载后自带二维码+轮询+跳转）。
- *  不能直接把 get_qrcode 接口地址丢给 WebView：接口返回的是 JSON（含 base64
- *  二维码），WebView 会把这串文本渲染成乱码。必须先请求接口取出 qrcode_index_url。 */
-export async function startDouyinLogin() {
-  const state = 'hongguo_pc_' + randomHex(64);
-  const next = `${WEB_BASE}#next=%2F`;
-  const params = {
+function douyinBaseParams(state, next) {
+  return {
     passport_jssdk_version: '1.0.26',
     passport_jssdk_type: 'pro',
     aid: '1128',
@@ -273,42 +292,106 @@ export async function startDouyinLogin() {
     optional_scope_uncheck: '',
     need_short_url: 'true',
     need_logo: 'true', // 关键：生成带抖音 logo 的二维码
-    customize_params: JSON.stringify({
-      comment_id: '', source: 'pc_auth', not_skip_confirm: 'true', enter_from: '',
-    }),
     account_sdk_source: 'web',
   };
+}
+
+function qrImage(source) {
+  const raw = String(source || '').trim();
+  if (!raw) return '';
+  return /^data:image\//i.test(raw) ? raw : `data:image/png;base64,${raw.split('base64,').pop()}`;
+}
+
+/** 生成抖音二维码（带抖音 logo），直接在 App 内显示。不使用 WebView。 */
+export async function startDouyinLogin() {
+  const state = 'hongguo_pc_' + randomHex(64);
+  const next = `${WEB_BASE}#next=%2F`;
   const url = new URL(DOUYIN_OAUTH);
+  for (const [k, v] of Object.entries(douyinBaseParams(state, next))) url.searchParams.set(k, String(v));
+  const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
+  const data = (payload && payload.data) ? payload.data : payload;
+  const token = String((data && data.token) || '').trim();
+  const image = qrImage(data && data.qrcode);
+  if (!token || !image) throw new Error('抖音二维码获取失败，请重试');
+  douyinLogin = { id: String(Date.now()), token, state, next, expiresAt: Date.now() + 180000 };
+  return { loginId: douyinLogin.id, image, expiresIn: 180 };
+}
+
+/** 跟随抖音确认后的 redirect_url：红果用 code 换取登录态并 Set-Cookie。
+ *  抖音 SDK 在浏览器里就是 window.location.href 跳转到这个地址。 */
+async function followDouyinRedirect(rawUrl) {
+  let target;
+  try { target = new URL(String(rawUrl), WEB_BASE); }
+  catch (_) { throw new Error('抖音授权跳转地址无效'); }
+  if (target.protocol !== 'https:'
+    || !(target.hostname === 'hongguoduanju.com' || target.hostname.endsWith('.hongguoduanju.com'))) {
+    throw new Error('抖音授权跳转到了不支持的站点');
+  }
+  const device = await deviceCookie();
+  const res = await axios.get(target.href, {
+    headers: {
+      'User-Agent': WEB_UA, Referer: `${WEB_BASE}/`,
+      Accept: 'text/html,application/json,*/*', 'Accept-Encoding': 'identity',
+      ...(device ? { Cookie: device } : {}),
+    },
+    timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
+  });
+  absorbHeaders(res.headers);
+  // 部分情况下 code 换取登录态要走 passport 的 OAuth 回调接口；跟随一次响应体里
+  // 若含 script 跳转，提取其中的 URL 再跟一次（最多三层）。
+  const body = typeof res.data === 'string' ? res.data : '';
+  const nested = body.match(/location\.href\s*=\s*["']([^"']+)["']/i)
+    || body.match(/window\.location\s*=\s*["']([^"']+)["']/i);
+  if (nested && nested[1]) {
+    const inner = new URL(nested[1].replace(/&amp;/g, '&'), target.href);
+    if (inner.protocol === 'https:' && inner.hostname.endsWith('hongguoduanju.com')) {
+      await axios.get(inner.href, {
+        headers: { 'User-Agent': WEB_UA, Referer: target.href, 'Accept-Encoding': 'identity', ...(device ? { Cookie: cookieHeader() } : {}) },
+        timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
+      }).then(r => absorbHeaders(r.headers)).catch(() => {});
+    }
+  }
+}
+
+/** 轮询抖音扫码状态：pending / expired（附新二维码）/ signed-in。 */
+export async function pollDouyinLogin(loginId) {
+  const s = douyinLogin;
+  if (!s || s.id !== String(loginId)) return { status: 'cancelled' };
+  if (Date.now() >= s.expiresAt) { douyinLogin = null; return { status: 'expired' }; }
+  const params = {
+    ...douyinBaseParams(s.state, s.next),
+    token: s.token,
+    timestamp: String(Date.now()),
+    optional_scope_check: '', optional_scope_uncheck: '',
+  };
+  const url = new URL(DOUYIN_CHECK);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
   const data = (payload && payload.data) ? payload.data : payload;
-  const authUrl = String((data && data.qrcode_index_url) || '').trim();
-  const token = String((data && data.token) || '').trim();
-  if (!authUrl || !token || !/^https:\/\/open\.douyin\.com\//i.test(authUrl)) {
-    throw new Error('抖音授权页地址获取失败，请重试');
+  const status = String((data && data.status) || '');
+  // 二维码过期：抖音会返回新 token + 新二维码，更新后让 UI 换图继续轮询。
+  if (status === 'expired' || status === '5') {
+    const token = String((data && data.token) || '').trim();
+    const image = qrImage(data && data.qrcode);
+    if (token && image) {
+      douyinLogin.token = token;
+      douyinLogin.expiresAt = Date.now() + 180000;
+      return { status: 'expired', image, expiresIn: 180 };
+    }
+    douyinLogin = null;
+    return { status: 'expired' };
   }
-  return authUrl;
+  if (status !== 'confirmed' && status !== '3') return { status: 'pending' };
+  const redirectUrl = String((data && data.redirect_url) || '');
+  if (!redirectUrl) throw new Error('抖音授权未返回登录跳转，请重试');
+  await followDouyinRedirect(redirectUrl);
+  const account = parseProfile(await webJson('/passport/account/info/v2/'));
+  saveProfile(account);
+  douyinLogin = null;
+  return { status: 'signed-in', account };
 }
 
-/** 把抖音登录页 WebView 回传的 Cookie 存进 CookieJar（并写入原生 Http Cookie 管理器）。
- *  cookie 为空表示用户取消，返回 signedIn:false。 */
-export async function importDouyinCookies(cookieHeader) {
-  const raw = String(cookieHeader || '').trim();
-  if (!raw) return { signedIn: false, account: null };
-  absorbCookies(raw);
-  try {
-    await CapacitorCookies.setCookies({
-      url: WEB_BASE + '/',
-      cookies: raw.split(';').map(s => s.trim()).filter(Boolean).map(s => {
-        const at = s.indexOf('=');
-        return { key: s.slice(0, at).trim(), value: s.slice(at + 1).trim() };
-      }),
-    });
-  } catch (_) { /* 非原生环境忽略 */ }
-  const status = await getStatus();
-  if (status.signedIn) login = null;
-  return status;
-}
+export function cancelDouyinLogin() { douyinLogin = null; }
 
 /** 轮询扫码状态：pending / expired / signed-in。 */
 export async function pollLogin(loginId) {
