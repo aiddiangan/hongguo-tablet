@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getPlayInfo, fetchDecryptedBytes } from '../api.js';
 import { recordHistory } from '../history.js';
-import { getStatus, isFavorite, setFavorite } from '../account.js';
+import { getStatus, isFavorite, setFavorite, syncWatchProgress } from '../account.js';
 import {
   openInSystemPlayer, playFile, saveToCache, onEnded, onPick, onPlaying, armNext, reportFavorite, ABORT_JOB,
 } from '../video-opener.js';
@@ -152,19 +152,35 @@ export default function Player({ session, onBack, onGoMine }) {
     };
   }, [seriesId, onGoMine, favorite]);
 
+  const progressReportedRef = useRef({ key: '', at: 0 });
+
   const writeHistory = useCallback((idx) => {
+    const m = metaRef.current || {};
+    const epIndex = Number(idx);
     try {
-      const m = metaRef.current || {};
       recordHistory({
         seriesId: m.seriesId,
         title: m.title || '',
         cover: m.cover || '',
         badge: m.badge || '',
         total: m.total || 0,
-        current: Number(idx),
+        current: epIndex,
         episodes: m.episodes || [],
       });
     } catch (_) { /* localStorage 不可用时不影响播放 */ }
+
+    // 同步观看进度到红果账号：internal 上报必须拿到当前集的 vid。
+    // 同一剧同一集 20 秒内只上报一次，避免 playEpisode/onPlaying/onEnded 重复触发。
+    const sid = m.seriesId;
+    const ep = (m.episodes || []).find(e => Number(e.vid_index) === epIndex);
+    const vid = ep && ep.vid;
+    if (!sid || !vid) return;
+    const key = `${sid}:${epIndex}`;
+    const now = Date.now();
+    if (progressReportedRef.current.key === key && now - progressReportedRef.current.at < 20000) return;
+    progressReportedRef.current = { key, at: now };
+    // 上报失败静默（内部已捕获），绝不影响播放；不 await 以免阻塞。
+    syncWatchProgress(sid, vid, epIndex, 1000).catch(() => {});
   }, []);
 
   // session 变化时同步显示（历史续播要显示"第 N 集"），并作为起播依据

@@ -223,12 +223,14 @@ async function signedCall(method, apiPath, query, host, options = {}) {
   const identity = await getAccountIdentity();
   const signed = signedAccountRequest(apiPath, query, identity, host, options);
   const header = cookieHeader();
+  const csrf = cookies.get('passport_csrf_token');
   const res = await axios({
     method, url: signed.url, data: signed.body,
     headers: {
       ...signed.headers,
       ...(header ? { Cookie: header } : {}),
       ...(accessToken ? { 'x-tt-token': accessToken } : {}),
+      ...(csrf ? { 'X-TT-Passport-Csrf-Token': csrf } : {}),
       ...(options.extraHeaders || {}),
     },
     timeout: 15000,
@@ -600,4 +602,89 @@ export async function setFavorite(seriesId, favorite) {
     if (rows.some(row => row.seriesId === sid) === favorite) return favorite;
   } catch (_) { /* 回读失败不影响写入结果 */ }
   return favorite;
+}
+
+// ---------------------------------------------------------------------------
+// 观看进度上报：把播放历史同步到登录的红果账号。
+// 官方 /reading/bookapi/read_history/update/v 与 /read_progress/upload/v 都要
+// gzip JSON body，book_id / vid 是 19 位大整数，必须按字符串拼 JSON 以免精度丢失。
+// ---------------------------------------------------------------------------
+
+/** 已登录时才上报，避免每次切集都做无用的签名请求。 */
+async function hasLogin() {
+  try {
+    const status = await getStatus();
+    return !!(status && status.signedIn);
+  } catch (_) { return false; }
+}
+
+function validWireId(value) {
+  const s = String(value || '').trim();
+  return /^[1-9][0-9]{7,18}$/.test(s) && Number(s) <= 9223372036854775807;
+}
+
+function ackOk(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  const codes = [payload.code, payload.error_code, payload.data?.error_code];
+  return codes.every(code => code === undefined || String(code) === '0');
+}
+
+/**
+ * 上报一条观看进度到红果账号。
+ * @param seriesId 剧 ID（19 位）
+ * @param videoId  当前集的视频 ID（19 位，episodes[].vid）
+ * @param episode  当前第几集（1 起）
+ * @param positionMs 已观看位置（毫秒）
+ * 返回 { ok, skipped }：任何失败都静默，绝不抛给播放流程。
+ */
+export async function syncWatchProgress(seriesId, videoId, episode, positionMs = 1000) {
+  const sid = String(seriesId || '').trim();
+  const vid = String(videoId || '').trim();
+  if (!validWireId(sid) || !validWireId(vid)) return { ok: false, skipped: '缺少剧集或视频标识' };
+  if (!(await hasLogin())) return { ok: false, skipped: '未登录红果账号' };
+
+  const ix = Math.max(0, Math.round(Number(episode) || 1) - 1); // UI 1 起 → 线上 0 起
+  const pos = Math.max(1, Math.min(86400000, Math.round(Number(positionMs) || 1000)));
+  const stamp = Date.now();
+  const base = { is_delete: false, is_interactive_game: false, is_listen_mode: false, user_digg: false,
+    use_soft_delete: false, meet_guide_comment_tag: false, user_playlet_comment_flag: false };
+  const zeros = { chapter_index: 0, is_multi_season: 0, season_index: 0, digged_count: 0, duration: 0,
+    episode_cnt: 0, origin_novel_book_id: 0, recent_reads: 0, retain_video_play_time: 0,
+    series_play_cnt: 0, tone_id: 0 };
+  // 大整数用裸数字字面量拼接，避免 JSON.stringify 把 19 位 ID 变成科学计数法。
+  const history = `{${[
+    `"book_id":${sid}`, '"book_type":2', `"vid":${vid}`, `"vid_index":${ix}`,
+    `"current_play_position":${pos}`, `"player_accumulate_total_time":${pos}`,
+    `"read_timestamp_ms":${stamp}`, `"update_timestamp_ms":${stamp}`,
+    ...Object.entries(base).map(([k, v]) => `"${k}":${v}`),
+    ...Object.entries(zeros).map(([k, v]) => `"${k}":${v}`),
+  ].join(',')}}`;
+  // 官方 read_progress/upload 的 book_id / item_id 用字符串（read_history/update 用数字）。
+  const progress = `{${[
+    `"book_id":"${sid}"`, '"book_type":2', `"item_id":"${vid}"`, `"vid_index":${ix}`,
+    `"current_play_time":${pos}`, `"player_cumulative_total_duration":${pos}`,
+    `"read_timestamp_ms":${stamp}`, '"progress_type":0', '"channel_id":0', '"cur_channel_id":0',
+    '"page_index":0', '"paragraph_offset":0', '"tone_id":0', '"check_timestamp":false',
+    '"is_listen_mode":false', '"is_local_book":false', '"listen_and_read":false', '"page_progress_rate":0.0',
+  ].join(',')}}`;
+
+  const reqId = () => `${Date.now()}-${100000000 + Math.floor(Math.random() * 900000000)}`;
+  try {
+    const bodyUpdate = gzipSync(Buffer.from(`{"update_datas":[${history}]}`, 'utf8'));
+    const respUpdate = await signedCall('POST', '/reading/bookapi/read_history/update/v', {}, FAVORITES_HOST, {
+      body: bodyUpdate, contentType: 'application/json; charset=UTF-8', contentEncoding: 'gzip',
+      extraHeaders: { 'X-Reading-Request': reqId() },
+    });
+    if (!ackOk(respUpdate)) return { ok: false, skipped: '红果未确认历史更新' };
+
+    const bodyUpload = gzipSync(Buffer.from(`{"books":[${progress}]}`, 'utf8'));
+    const respUpload = await signedCall('POST', '/reading/bookapi/read_progress/upload/v', {}, FAVORITES_HOST, {
+      body: bodyUpload, contentType: 'application/json; charset=UTF-8', contentEncoding: 'gzip',
+      extraHeaders: { 'X-Reading-Request': reqId() },
+    });
+    if (!ackOk(respUpload)) return { ok: false, skipped: '红果未确认进度上报' };
+    return { ok: true };
+  } catch (_) {
+    return { ok: false, skipped: '观看进度上报失败，本地记录已保留' };
+  }
 }

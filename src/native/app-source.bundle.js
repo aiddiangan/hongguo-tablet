@@ -5245,6 +5245,8 @@ var require_app_source = __commonJS({
         "/reading/bookapi/bookshelf/video/info/v1/",
         "/reading/bookapi/bookshelf/video/list/v",
         "/reading/bookapi/bookshelf/video/update/v",
+        "/reading/bookapi/read_history/update/v",
+        "/reading/bookapi/read_progress/upload/v",
         "/novel/articleapi/relation/get_user_action/v1/",
         "/reading/user/subscribe/list/v1/"
       ];

@@ -400,6 +400,7 @@ function signedAccountRequest(apiPath, values = {}, identity, host = 'api5-norma
         : ['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/',
             '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookshelf/video/info/v1/',
             '/reading/bookapi/bookshelf/video/list/v', '/reading/bookapi/bookshelf/video/update/v',
+            '/reading/bookapi/read_history/update/v', '/reading/bookapi/read_progress/upload/v',
             '/novel/articleapi/relation/get_user_action/v1/', '/reading/user/subscribe/list/v1/'];
     if (!allowed.includes(apiPath)) throw new Error('不支持的账号接口');
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
