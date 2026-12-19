@@ -809,9 +809,12 @@ export async function continueSmsVerification(onProgress) {
 export async function logout() {
   login = null;
   smsFlow = null;
+  douyinLogin = null;
   accessToken = '';
   clearProfile();
   cookies.clear(); saveCookies();
+  clearWebSession();
+  hopCookies.clear();
   try { await CapacitorCookies.clearCookies({ url: WEB_BASE }); }
   catch (_) { /* 非原生环境忽略 */ }
 }
