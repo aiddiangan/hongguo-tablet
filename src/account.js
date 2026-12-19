@@ -317,17 +317,20 @@ export async function startDouyinLogin() {
   return { loginId: douyinLogin.id, image, expiresIn: 180 };
 }
 
-/** 跟随抖音确认后的 redirect_url：红果用 code 换取登录态并 Set-Cookie。
- *  抖音 SDK 在浏览器里就是 window.location.href 跳转到这个地址。 */
-async function followDouyinRedirect(rawUrl) {
+/** 跟随抖音确认后的 redirect_url：抖音 SDK 在浏览器里就是 window.location.href
+ *  跳到这个地址，经 open.douyin.com 的 OAuth connect 再 302 回红果，红果用 code
+ *  换取登录态并 Set-Cookie。用 HTTP 客户端跟随整条 302 链并收集每一跳的 Cookie。 */
+async function followDouyinRedirect(rawUrl, scopes = '') {
   let target;
   try { target = new URL(String(rawUrl), WEB_BASE); }
   catch (_) { throw new Error('抖音授权跳转地址无效'); }
-  if (target.protocol !== 'https:'
-    || !(target.hostname === 'hongguoduanju.com' || target.hostname.endsWith('.hongguoduanju.com'))) {
-    throw new Error('抖音授权跳转到了不支持的站点');
-  }
+  if (target.protocol !== 'https:') throw new Error('抖音授权跳转地址无效');
+  // confirmed_scopes 要原样 append（官网 j0 函数就是这么做的）。
+  if (scopes) target.searchParams.append('scopes', String(scopes));
   const device = await deviceCookie();
+  const allowed = host => host === 'hongguoduanju.com' || host.endsWith('.hongguoduanju.com')
+    || host === 'open.douyin.com' || host.endsWith('.douyin.com');
+  if (!allowed(target.hostname)) throw new Error('抖音授权跳转到了不支持的站点');
   const res = await axios.get(target.href, {
     headers: {
       'User-Agent': WEB_UA, Referer: `${WEB_BASE}/`,
@@ -337,38 +340,57 @@ async function followDouyinRedirect(rawUrl) {
     timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
   });
   absorbHeaders(res.headers);
-  // 部分情况下 code 换取登录态要走 passport 的 OAuth 回调接口；跟随一次响应体里
-  // 若含 script 跳转，提取其中的 URL 再跟一次（最多三层）。
+  // 有些实现 redirect_url 返回的是含 JS 跳转的 HTML，提取其中的 URL 再跟一次。
   const body = typeof res.data === 'string' ? res.data : '';
   const nested = body.match(/location\.href\s*=\s*["']([^"']+)["']/i)
-    || body.match(/window\.location\s*=\s*["']([^"']+)["']/i);
+    || body.match(/window\.location\s*=\s*["']([^"']+)["']/i)
+    || body.match(/url\s*[:=]\s*["'](https?:[^"']+)["']/i);
   if (nested && nested[1]) {
-    const inner = new URL(nested[1].replace(/&amp;/g, '&'), target.href);
-    if (inner.protocol === 'https:' && inner.hostname.endsWith('hongguoduanju.com')) {
-      await axios.get(inner.href, {
-        headers: { 'User-Agent': WEB_UA, Referer: target.href, 'Accept-Encoding': 'identity', ...(device ? { Cookie: cookieHeader() } : {}) },
-        timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
-      }).then(r => absorbHeaders(r.headers)).catch(() => {});
-    }
+    try {
+      const inner = new URL(nested[1].replace(/&amp;/g, '&'), target.href);
+      if (inner.protocol === 'https:' && allowed(inner.hostname)) {
+        const r = await axios.get(inner.href, {
+          headers: { 'User-Agent': WEB_UA, Referer: target.href, 'Accept-Encoding': 'identity', ...(cookieHeader() ? { Cookie: cookieHeader() } : {}) },
+          timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
+        });
+        absorbHeaders(r.headers);
+      }
+    } catch (_) { /* 兜底跳转失败不影响已收集的 Cookie */ }
   }
 }
 
-/** 轮询抖音扫码状态：pending / expired（附新二维码）/ signed-in。 */
+/** 轮询抖音扫码状态：pending / expired（附新二维码）/ signed-in。
+ *  与红果一样：本地 expiresAt 只作参考，是否过期一律以服务端 status 为准，
+ *  避免扫码授权耗时超过 180 秒时被本地提前判过期。 */
 export async function pollDouyinLogin(loginId) {
   const s = douyinLogin;
   if (!s || s.id !== String(loginId)) return { status: 'cancelled' };
-  if (Date.now() >= s.expiresAt) { douyinLogin = null; return { status: 'expired' }; }
   const params = {
     ...douyinBaseParams(s.state, s.next),
     token: s.token,
     timestamp: String(Date.now()),
     optional_scope_check: '', optional_scope_uncheck: '',
+    // 官网 check_qrcode 会原样带 customize_params，缺失会导致确认态拿不到 redirect_url。
+    customize_params: JSON.stringify({
+      comment_id: '', source: 'pc_auth', not_skip_confirm: 'true', enter_from: '',
+    }),
   };
   const url = new URL(DOUYIN_CHECK);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
   const data = (payload && payload.data) ? payload.data : payload;
   const status = String((data && data.status) || '');
+  // confirmed 优先：抖音确认响应可能同时带 token/qrcode，绝不能当过期刷新掉。
+  if (status === 'confirmed' || status === '3') {
+    const redirectUrl = String((data && data.redirect_url) || '');
+    if (!redirectUrl) throw new Error('抖音授权未返回登录跳转，请重试');
+    const scopes = String((data && data.confirmed_scopes) || '');
+    await followDouyinRedirect(redirectUrl, scopes);
+    const account = parseProfile(await webJson('/passport/account/info/v2/'));
+    saveProfile(account);
+    douyinLogin = null;
+    return { status: 'signed-in', account };
+  }
   // 二维码过期：抖音会返回新 token + 新二维码，更新后让 UI 换图继续轮询。
   if (status === 'expired' || status === '5') {
     const token = String((data && data.token) || '').trim();
@@ -381,23 +403,19 @@ export async function pollDouyinLogin(loginId) {
     douyinLogin = null;
     return { status: 'expired' };
   }
-  if (status !== 'confirmed' && status !== '3') return { status: 'pending' };
-  const redirectUrl = String((data && data.redirect_url) || '');
-  if (!redirectUrl) throw new Error('抖音授权未返回登录跳转，请重试');
-  await followDouyinRedirect(redirectUrl);
-  const account = parseProfile(await webJson('/passport/account/info/v2/'));
-  saveProfile(account);
-  douyinLogin = null;
-  return { status: 'signed-in', account };
+  // new / scanned / refused 都继续等待；refused 用户拒绝后可重新扫码。
+  return { status: 'pending' };
 }
 
 export function cancelDouyinLogin() { douyinLogin = null; }
 
-/** 轮询扫码状态：pending / expired / signed-in。 */
+/** 轮询扫码状态：pending / expired / signed-in。
+ *  二维码有效期只有约 60 秒，但用户扫码+授权常常更久。本地 expiresAt 只作参考，
+ *  绝不用来提前判过期——是否过期一律以服务端 check_qrconnect 的 status 为准，
+ *  否则会出现"已经扫码授权成功，App 却因本地超时报二维码过期"。 */
 export async function pollLogin(loginId) {
   const current = login;
   if (!current || current.id !== String(loginId)) return { status: 'cancelled' };
-  if (Date.now() >= current.expiresAt) { login = null; return { status: 'expired' }; }
   const data = responseData(await webJson('/passport/web/check_qrconnect/', {
     next: `${WEB_BASE}/`, token: current.token,
   }));
