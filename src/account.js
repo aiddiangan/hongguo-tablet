@@ -68,6 +68,86 @@ function absorbHeaders(headers) {
   if (token) accessToken = String(token);
 }
 
+// 官网扫码登录走独立的「网页会话」CookieJar（参考 tsukiyo/hongguoTV 的 WebLogin.kt）。
+// 关键点：get_qrcode 下发的 passport_csrf_token 必须在后续每个请求里同时作为
+// Cookie 和 x-tt-passport-csrf-token 请求头回传；确认跳转下发的 sessionid 才是登录态。
+// 这些 Cookie 只属于 hongguoduanju.com，不能和 API 签名用的 cookies Map 混在一起。
+const webCookies = new Map(); // name -> { value, domain }
+const WEB_COOKIE_KEY = 'greenleaf_web_session_cookies_v1';
+
+function loadWebCookies() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(WEB_COOKIE_KEY) || '{}');
+    webCookies.clear();
+    for (const [name, entry] of Object.entries(obj || {})) {
+      if (name && entry && entry.value) webCookies.set(name, entry);
+    }
+  } catch (_) { /* 忽略 */ }
+}
+
+function saveWebCookies() {
+  try { localStorage.setItem(WEB_COOKIE_KEY, JSON.stringify(Object.fromEntries(webCookies))); }
+  catch (_) { /* 忽略 */ }
+}
+
+function absorbWebCookies(header) {
+  if (!header) return;
+  const lines = Array.isArray(header) ? header : [header];
+  let changed = false;
+  for (const line of lines) {
+    const parts = String(line).split(/,\s*(?=[^;,=\s]+\s*=)/);
+    for (const part of parts) {
+      const segs = part.split(';').map(s => s.trim());
+      const pair = segs[0];
+      const at = pair.indexOf('=');
+      if (at <= 0) continue;
+      const name = pair.slice(0, at).trim();
+      const value = pair.slice(at + 1).trim();
+      if (!name || ATTRS.test(name)) continue;
+      // 只保留 hongguoduanju 域的会话 Cookie；忽略第三方域与过期项。
+      let domain = 'hongguoduanju.com';
+      let expired = false;
+      for (const seg of segs.slice(1)) {
+        const eq = seg.indexOf('=');
+        const k = (eq >= 0 ? seg.slice(0, eq) : seg).toLowerCase();
+        const v = eq >= 0 ? seg.slice(eq + 1) : '';
+        if (k === 'domain') domain = v.replace(/^\./, '').toLowerCase();
+        if (k === 'max-age' && Number(v) <= 0) expired = true;
+      }
+      if (!/hongguoduanju\.com$/.test(domain)) continue;
+      if (expired) { webCookies.delete(name); changed = true; continue; }
+      webCookies.set(name, { value, domain });
+      changed = true;
+    }
+  }
+  if (changed) saveWebCookies();
+}
+
+function webCookieHeader() {
+  return [...webCookies].map(([name, e]) => `${name}=${e.value}`).join('; ');
+}
+
+function webCsrfToken() {
+  const e = webCookies.get('passport_csrf_token');
+  return e ? e.value : '';
+}
+
+function hasWebSession() {
+  // 官网 WebLogin.hasSession 同时认 sessionid / sessionid_ss，
+  // 很多确认链只下发 sessionid_ss，只认 sessionid 会误判为"还没登录"。
+  return ['sessionid', 'sessionid_ss'].some(name => {
+    const e = webCookies.get(name);
+    return !!(e && e.value && e.value.length > 6);
+  });
+}
+
+function clearWebSession() {
+  webCookies.clear();
+  saveWebCookies();
+}
+
+loadWebCookies();
+
 // 官方 App 登录表单用逐字节异或 5 的十六进制串承载手机号/验证码。
 function mixed(value) {
   return Array.from(new TextEncoder().encode(String(value)),
@@ -111,7 +191,7 @@ function responseData(payload) {
 }
 
 function parseQr(payload) {
-  const data = responseData(payload);
+  const data = webChecked(payload);
   const token = String(data.token || '').trim();
   const source = String(data.qrcode || '').trim();
   if (!token || !source) throw new Error('红果登录二维码格式已变化');
@@ -124,7 +204,9 @@ function parseQr(payload) {
 }
 
 function parseProfile(payload) {
-  const data = responseData(payload);
+  const data = (payload && payload.data && typeof payload.data === 'object')
+    ? payload.data
+    : webChecked(payload);
   const id = String(data.user_id_str || data.user_id || '').trim();
   if (!/^\d{1,30}$/.test(id) || !/[1-9]/.test(id)) throw new Error('登录态未通过红果账号验证，请重新扫码');
   return { id, nickname: cleanText(data.name || data.screen_name || data.username) || '红果用户' };
@@ -177,58 +259,94 @@ function isRiskPage(text) {
   return /^\s*<(!doctype|html|script|head)\b/i.test(text) || /data-sdk-glu|captcha|verify_center/i.test(text);
 }
 
-async function webRequest(url, referer = `${WEB_BASE}/`, useCookie = true) {
-  const device = await deviceCookie();
-  const session = useCookie ? cookieHeader() : '';
-  // 设备 Cookie 打底，登录态 Cookie 追加在后面（同名以登录态为准）。
-  const header = [device, session].filter(Boolean).join('; ');
+// 组装网页会话请求头：设备画像 Cookie 打底 + 会话 Cookie + CSRF 头。
+// 严格复刻官网 WebLogin：passport_csrf_token 同时出现在 Cookie 和 x-tt-passport-csrf-token。
+async function webHeaders(referer, withDevice = true) {
+  const device = withDevice ? await deviceCookie() : '';
+  const session = webCookieHeader();
+  const cookie = [session, device].filter(Boolean).join('; ');
+  const csrf = webCsrfToken();
+  return {
+    'User-Agent': WEB_UA,
+    Referer: referer || `${WEB_BASE}/`,
+    Origin: WEB_BASE,
+    Accept: 'application/json, text/javascript',
+    'Accept-Encoding': 'identity',
+    'Cache-Control': 'no-cache',
+    ...(cookie ? { Cookie: cookie } : {}),
+    ...(csrf ? { 'x-tt-passport-csrf-token': csrf } : {}),
+  };
+}
+
+// 单次网页请求（不自动跟随重定向；重定向交给 webGetFollow 逐跳处理以保留域 Cookie）。
+async function webGetOnce(url, referer) {
   const res = await axios.get(url, {
-    headers: {
-      'User-Agent': WEB_UA, Referer: referer,
-      ...(url.startsWith(WEB_BASE) ? { Origin: WEB_BASE } : {}),
-      Accept: 'application/json, text/javascript',
-      'Accept-Encoding': 'identity',
-      'Cache-Control': 'no-cache',
-      ...(header ? { Cookie: header } : {}),
-    },
-    timeout: 15000,
-    transformResponse: [],
+    headers: await webHeaders(referer),
+    timeout: 15000, transformResponse: [],
+    validateStatus: () => true, maxRedirects: 0,
   });
+  absorbWebCookies(res.headers['Set-Cookie'] || res.headers['set-cookie']);
   absorbHeaders(res.headers);
   const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
-  if (!raw.trim()) throw new Error('红果网页登录响应为空');
-  let text = decodeMaybeGzip(raw);
-  // 命中风控验证页：换一个全新设备 Cookie 重试一次。
+  return { status: res.status, headers: res.headers, location: res.headers['Location'] || res.headers['location'], text: decodeMaybeGzip(raw || '') };
+}
+
+// 逐跳跟随重定向，只跟 hongguoduanju.com（官网确认后靠这条链下发 sessionid）。
+async function webGetFollow(url, referer = `${WEB_BASE}/`, maxHops = 6) {
+  let cur = url;
+  let ref = referer;
+  for (let hop = 0; hop < maxHops; hop++) {
+    const r = await webGetOnce(cur, ref);
+    if (r.status >= 300 && r.status < 400 && r.location) {
+      let next;
+      try { next = new URL(String(r.location), cur); }
+      catch (_) { throw new Error('登录确认跳转地址无效'); }
+      if (next.protocol !== 'https:' || !(next.hostname === 'hongguoduanju.com' || next.hostname.endsWith('.hongguoduanju.com'))) {
+        throw new Error('登录确认跳转到了不支持的站点');
+      }
+      ref = cur; cur = next.href; continue;
+    }
+    return r;
+  }
+  throw new Error('登录确认跳转次数过多');
+}
+
+async function webRequest(url, referer = `${WEB_BASE}/`) {
+  let r = await webGetOnce(url, referer);
+  let text = r.text;
+  // 命中风控验证页：换一个全新设备 Cookie 重试一次（保留会话 Cookie）。
   if (isRiskPage(text)) {
     try {
       webDeviceCookie = ''; // 强制重新生成，避免坏 Cookie 反复触发风控
-      const fresh = await deviceCookie();
-      const retry = await axios.get(url, {
-        headers: {
-          'User-Agent': WEB_UA, Referer: referer,
-          ...(url.startsWith(WEB_BASE) ? { Origin: WEB_BASE } : {}),
-          Accept: 'application/json, text/javascript, */*',
-          'Accept-Encoding': 'identity',
-          ...(fresh ? { Cookie: fresh } : {}),
-        },
-        timeout: 15000,
-        transformResponse: [],
-      });
-      absorbHeaders(retry.headers);
-      const r2 = typeof retry.data === 'string' ? retry.data : JSON.stringify(retry.data || {});
-      if (r2.trim()) text = decodeMaybeGzip(r2);
+      await deviceCookie();
+      r = await webGetOnce(url, referer);
+      if (r.text.trim()) text = r.text;
     } catch (_) { /* 重试失败保留原文本，走下面的报错 */ }
   }
+  if (!text.trim()) throw new Error('红果网页登录响应为空');
   try { return JSON.parse(text); }
   catch (_) {
     throw new Error('红果网页登录响应格式异常（' + text.slice(0, 60).replace(/\s+/g, ' ') + '）');
   }
 }
 
-function webJson(pathname, params = {}, referer = `${WEB_BASE}/`, useCookie = true) {
+// 官网登录响应统一检查：message 必须是 success（参考 WebLogin.checked）。
+function webChecked(payload) {
+  if (!payload || typeof payload !== 'object') throw new Error('官网登录返回格式异常');
+  const data = payload.data;
+  if (!data || typeof data !== 'object') throw new Error('官网登录返回格式异常');
+  if (payload.message !== undefined && payload.message !== 'success') {
+    const code = data.error_code ?? -1;
+    if (data.verify_center_decision_conf) throw new Error('红果要求完成滑块验证，请改用短信登录');
+    throw new Error((data.description || '官网登录失败') + '（错误码 ' + code + '）');
+  }
+  return data;
+}
+
+function webJson(pathname, params = {}, referer = `${WEB_BASE}/`) {
   const url = new URL(pathname, WEB_BASE);
   for (const [name, value] of Object.entries({ ...WEB_QUERY, ...params })) url.searchParams.set(name, String(value));
-  return webRequest(url.href, referer, useCookie);
+  return webRequest(url.href, referer);
 }
 
 /** 读取登录态：先用本机昵称缓存秒开，再向官网验证 Cookie 是否仍有效。 */
@@ -236,7 +354,8 @@ export async function getStatus() {
   const cached = readCachedProfile();
   if (!cached) return { signedIn: false, account: null };
   try {
-    const account = parseProfile(await webJson('/passport/account/info/v2/'));
+    const profile = webChecked(await webJson('/passport/account/info/v2/'));
+    const account = parseProfile({ data: profile });
     saveProfile(account);
     return { signedIn: true, account };
   } catch (_) {
@@ -247,8 +366,10 @@ export async function getStatus() {
 
 /** 获取红果扫码登录二维码；Cookie 由原生层保存，下次启动自动恢复。 */
 export async function startLogin() {
-  // 获取二维码是公开接口，不带任何 Cookie，避免残留登录态触发风控验证页。
-  const qr = parseQr(await webJson('/passport/web/get_qrcode/', { next: `${WEB_BASE}/` }, `${WEB_BASE}/`, false));
+  // 每次获取二维码都开启一个全新的网页会话：清掉旧的 session/CSRF，
+  // 让 get_qrcode 下发的 passport_csrf_token 成为本轮会话的起点（参考 WebLogin.qr）。
+  clearWebSession();
+  const qr = parseQr(await webJson('/passport/web/get_qrcode/', { next: `${WEB_BASE}/` }));
   login = { id: String(Date.now()), token: qr.token, expiresAt: Date.now() + qr.expiresIn * 1000 };
   return { loginId: login.id, image: qr.image, expiresIn: qr.expiresIn };
 }
@@ -302,13 +423,46 @@ function qrImage(source) {
   return /^data:image\//i.test(raw) ? raw : `data:image/png;base64,${raw.split('base64,').pop()}`;
 }
 
+// 抖音 OAuth 接口在 open.douyin.com 域，请求头与红果 passport 不同：
+// Origin 必须是抖音域，且绝不能带红果的 passport_csrf_token。
+async function douyinRequest(url) {
+  const res = await axios.get(url, {
+    headers: {
+      'User-Agent': WEB_UA,
+      Referer: `${WEB_BASE}/`,
+      Origin: 'https://open.douyin.com',
+      Accept: 'application/json, text/javascript, */*',
+      'Accept-Encoding': 'identity',
+    },
+    timeout: 15000, transformResponse: [], validateStatus: () => true,
+  });
+  const raw = typeof res.data === 'string' ? res.data : JSON.stringify(res.data || {});
+  const text = decodeMaybeGzip(raw || '');
+  if (!text.trim()) throw new Error('抖音登录接口响应为空');
+  try { return JSON.parse(text); }
+  catch (_) { throw new Error('抖音登录接口响应异常（' + text.slice(0, 60).replace(/\s+/g, ' ') + '）'); }
+}
+
+// 第三方/短信登录同样需要红果网页会话的 passport_csrf_token。
+// 官网做法是先取一次 get_qrcode（不展示）只为种下 CSRF Cookie（参考 WebLogin.send）。
+async function ensureWebCsrf() {
+  if (webCsrfToken()) return;
+  const url = new URL('/passport/web/get_qrcode/', WEB_BASE);
+  const params = { ...WEB_QUERY, next: `${WEB_BASE}/` };
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+  await webGetOnce(url.href, `${WEB_BASE}/`);
+  if (!webCsrfToken()) throw new Error('红果网页会话初始化失败，请重试');
+}
+
 /** 生成抖音二维码（带抖音 logo），直接在 App 内显示。不使用 WebView。 */
 export async function startDouyinLogin() {
+  clearWebSession();
+  await ensureWebCsrf();
   const state = 'hongguo_pc_' + randomHex(64);
   const next = `${WEB_BASE}#next=%2F`;
   const url = new URL(DOUYIN_OAUTH);
   for (const [k, v] of Object.entries(douyinBaseParams(state, next))) url.searchParams.set(k, String(v));
-  const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
+  const payload = await douyinRequest(url.href);
   const data = (payload && payload.data) ? payload.data : payload;
   const token = String((data && data.token) || '').trim();
   const image = qrImage(data && data.qrcode);
@@ -317,46 +471,100 @@ export async function startDouyinLogin() {
   return { loginId: douyinLogin.id, image, expiresIn: 180 };
 }
 
+// 抖音跳转链上的域隔离 CookieJar：抖音域的 Cookie 绝不能发给红果，反之亦然。
+// CapacitorHttp 不会像浏览器那样自动管理跨跳 Cookie，必须自己逐跳搬运。
+const hopCookies = new Map(); // host -> Map(name -> value)
+
+function hopCookieHeader(host) {
+  const jar = hopCookies.get(host);
+  if (!jar || !jar.size) return '';
+  return [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function absorbHopCookies(host, header) {
+  if (!header) return;
+  const lines = Array.isArray(header) ? header : [header];
+  for (const line of lines) {
+    for (const part of String(line).split(/,\s*(?=[^;,=\s]+\s*=)/)) {
+      const pair = part.split(';', 1)[0].trim();
+      const at = pair.indexOf('=');
+      if (at <= 0) continue;
+      const name = pair.slice(0, at).trim();
+      if (!name || ATTRS.test(name)) continue;
+      let jar = hopCookies.get(host);
+      if (!jar) hopCookies.set(host, jar = new Map());
+      jar.set(name, pair.slice(at + 1).trim());
+    }
+  }
+}
+
+const isDouyinHost = host => host === 'open.douyin.com' || host.endsWith('.douyin.com');
+const isHongguoHost = host => host === 'hongguoduanju.com' || host.endsWith('.hongguoduanju.com');
+
 /** 跟随抖音确认后的 redirect_url：抖音 SDK 在浏览器里就是 window.location.href
  *  跳到这个地址，经 open.douyin.com 的 OAuth connect 再 302 回红果，红果用 code
- *  换取登录态并 Set-Cookie。用 HTTP 客户端跟随整条 302 链并收集每一跳的 Cookie。 */
+ *  换取登录态并 Set-Cookie。逐跳跟随并收集每一跳的 Cookie（不交给 axios 自动跟）。 */
 async function followDouyinRedirect(rawUrl, scopes = '') {
   let target;
   try { target = new URL(String(rawUrl), WEB_BASE); }
   catch (_) { throw new Error('抖音授权跳转地址无效'); }
   if (target.protocol !== 'https:') throw new Error('抖音授权跳转地址无效');
   // confirmed_scopes 要原样 append（官网 j0 函数就是这么做的）。
-  if (scopes) target.searchParams.append('scopes', String(scopes));
-  const device = await deviceCookie();
-  const allowed = host => host === 'hongguoduanju.com' || host.endsWith('.hongguoduanju.com')
-    || host === 'open.douyin.com' || host.endsWith('.douyin.com');
+  if (scopes && !target.searchParams.has('scopes')) target.searchParams.append('scopes', String(scopes));
+  const allowed = host => isDouyinHost(host) || isHongguoHost(host);
   if (!allowed(target.hostname)) throw new Error('抖音授权跳转到了不支持的站点');
-  const res = await axios.get(target.href, {
-    headers: {
-      'User-Agent': WEB_UA, Referer: `${WEB_BASE}/`,
-      Accept: 'text/html,application/json,*/*', 'Accept-Encoding': 'identity',
-      ...(device ? { Cookie: device } : {}),
-    },
-    timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
-  });
-  absorbHeaders(res.headers);
-  // 有些实现 redirect_url 返回的是含 JS 跳转的 HTML，提取其中的 URL 再跟一次。
-  const body = typeof res.data === 'string' ? res.data : '';
-  const nested = body.match(/location\.href\s*=\s*["']([^"']+)["']/i)
-    || body.match(/window\.location\s*=\s*["']([^"']+)["']/i)
-    || body.match(/url\s*[:=]\s*["'](https?:[^"']+)["']/i);
-  if (nested && nested[1]) {
-    try {
-      const inner = new URL(nested[1].replace(/&amp;/g, '&'), target.href);
-      if (inner.protocol === 'https:' && allowed(inner.hostname)) {
-        const r = await axios.get(inner.href, {
-          headers: { 'User-Agent': WEB_UA, Referer: target.href, 'Accept-Encoding': 'identity', ...(cookieHeader() ? { Cookie: cookieHeader() } : {}) },
-          timeout: 15000, transformResponse: [], validateStatus: () => true, maxRedirects: 10,
-        });
-        absorbHeaders(r.headers);
-      }
-    } catch (_) { /* 兜底跳转失败不影响已收集的 Cookie */ }
+  const device = await deviceCookie();
+  let ref = `${WEB_BASE}/`;
+  for (let hop = 0; hop < 8; hop++) {
+    const host = target.hostname;
+    const headers = {
+      'User-Agent': WEB_UA,
+      Referer: ref,
+      Accept: 'text/html,application/json,*/*',
+      'Accept-Encoding': 'identity',
+    };
+    if (isHongguoHost(host)) {
+      const cookie = [webCookieHeader(), device].filter(Boolean).join('; ');
+      if (cookie) headers.Cookie = cookie;
+      const csrf = webCsrfToken();
+      if (csrf) headers['x-tt-passport-csrf-token'] = csrf;
+      headers.Origin = WEB_BASE;
+    } else {
+      const dc = hopCookieHeader(host);
+      if (dc) headers.Cookie = dc;
+      headers.Origin = 'https://open.douyin.com';
+    }
+    const res = await axios.get(target.href, {
+      headers, timeout: 15000, transformResponse: [],
+      validateStatus: () => true, maxRedirects: 0,
+    });
+    const setCookie = res.headers['Set-Cookie'] || res.headers['set-cookie'];
+    if (isHongguoHost(host)) { absorbWebCookies(setCookie); absorbHeaders(res.headers); }
+    else absorbHopCookies(host, setCookie);
+    const location = res.headers['Location'] || res.headers.location;
+    const body = typeof res.data === 'string' ? res.data : '';
+    let next = null;
+    if (res.status >= 300 && res.status < 400 && location) {
+      next = location;
+    } else if (body) {
+      // 有些 redirect_url 返回的是含 JS 跳转的 HTML，提取其中的 URL 继续跟。
+      const nested = body.match(/location\.href\s*=\s*["']([^"']+)["']/i)
+        || body.match(/window\.location(?:\.href)?\s*=\s*["']([^"']+)["']/i)
+        || body.match(/(?:url|redirect_url)\s*[:=]\s*["'](https?:[^"']+)["']/i);
+      if (nested && nested[1]) next = nested[1].replace(/&amp;/g, '&');
+    }
+    if (!next) {
+      if (res.status >= 400) throw new Error('抖音授权跳转失败（HTTP ' + res.status + '）');
+      return;
+    }
+    let url;
+    try { url = new URL(String(next), target.href); }
+    catch (_) { throw new Error('抖音授权跳转地址无效'); }
+    if (url.protocol !== 'https:' || !allowed(url.hostname)) throw new Error('抖音授权跳转到了不支持的站点');
+    ref = target.href;
+    target = url;
   }
+  throw new Error('抖音授权跳转次数过多');
 }
 
 /** 轮询抖音扫码状态：pending / expired（附新二维码）/ signed-in。
@@ -377,7 +585,7 @@ export async function pollDouyinLogin(loginId) {
   };
   const url = new URL(DOUYIN_CHECK);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
-  const payload = await webRequest(url.href, `${WEB_BASE}/`, false);
+  const payload = await douyinRequest(url.href);
   const data = (payload && payload.data) ? payload.data : payload;
   const status = String((data && data.status) || '');
   // confirmed 优先：抖音确认响应可能同时带 token/qrcode，绝不能当过期刷新掉。
@@ -386,7 +594,10 @@ export async function pollDouyinLogin(loginId) {
     if (!redirectUrl) throw new Error('抖音授权未返回登录跳转，请重试');
     const scopes = String((data && data.confirmed_scopes) || '');
     await followDouyinRedirect(redirectUrl, scopes);
-    const account = parseProfile(await webJson('/passport/account/info/v2/'));
+    // 跳转链走完不代表登录态已种下，必须确认红果下发了 sessionid(_ss)。
+    if (!hasWebSession()) return { status: 'pending' };
+    const profile = webChecked(await webJson('/passport/account/info/v2/'));
+    const account = parseProfile({ data: profile });
     saveProfile(account);
     douyinLogin = null;
     return { status: 'signed-in', account };
@@ -416,21 +627,19 @@ export function cancelDouyinLogin() { douyinLogin = null; }
 export async function pollLogin(loginId) {
   const current = login;
   if (!current || current.id !== String(loginId)) return { status: 'cancelled' };
-  const data = responseData(await webJson('/passport/web/check_qrconnect/', {
+  const data = webChecked(await webJson('/passport/web/check_qrconnect/', {
     next: `${WEB_BASE}/`, token: current.token,
   }));
   const state = String(data.status || '');
   if (state === '5' || state === 'expired') { login = null; return { status: 'expired' }; }
   if (state !== '3' && state !== 'confirmed') return { status: 'pending' };
-  // 扫码确认后官网会返回一个登录跳转，跟着走一遍才能拿到 session Cookie。
-  if (data.redirect_url) {
-    const target = new URL(String(data.redirect_url), WEB_BASE);
-    if (target.protocol !== 'https:' || !(target.hostname === 'hongguoduanju.com' || target.hostname.endsWith('.hongguoduanju.com'))) {
-      throw new Error('登录确认跳转到了不支持的站点');
-    }
-    await webRequest(target.href);
-  }
-  const account = parseProfile(await webJson('/passport/account/info/v2/'));
+  // 扫码确认后官网返回 redirect_url，逐跳跟随（每跳带本会话 Cookie）才会下发 sessionid。
+  const redirect = String(data.redirect_url || '');
+  if (redirect) await webGetFollow(redirect, `${WEB_BASE}/`);
+  // 必须以 sessionid 真正下发为准（参考 WebLogin.hasSession），否则只是"点了确认"还没种登录态。
+  if (!hasWebSession()) return { status: 'pending' };
+  const profile = webChecked(await webJson('/passport/account/info/v2/'));
+  const account = parseProfile({ data: profile });
   saveProfile(account);
   login = null;
   return { status: 'signed-in', account };
