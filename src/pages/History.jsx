@@ -21,7 +21,7 @@ function isFinished(h) {
   return total > 0 && (Number(h.current) || 0) >= total;
 }
 
-export default function History({ onPlay, onGoBrowse }) {
+export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoading = false, cloudError = '' }) {
   const [items, setItems] = useState([]);
   const [tab, setTab] = useState('all');
   const [sort, setSort] = useState('recent');
@@ -33,16 +33,31 @@ export default function History({ onPlay, onGoBrowse }) {
   const refresh = () => setItems(listHistory());
   useEffect(() => { refresh(); }, []);
 
+  // 本地记录 + 红果云端记录合并，按 seriesId 去重（云端优先），云端标记为不可删除。
+  const merged = useMemo(() => {
+    const map = new Map();
+    for (const h of items) map.set(h.seriesId, { ...h, cloud: false });
+    for (const h of (cloudItems || [])) {
+      const prev = map.get(h.seriesId);
+      // 本地有进度时以本地为准（本地更新更即时），否则用云端条目。
+      map.set(h.seriesId, prev ? { ...h, current: prev.current || h.current,
+        episodes: prev.episodes, total: prev.total || h.total, cloud: true } : { ...h, cloud: true });
+    }
+    return [...map.values()];
+  }, [items, cloudItems]);
+
   const shown = useMemo(() => {
-    let arr = items.filter(h => tab === 'all'
+    let arr = merged.filter(h => tab === 'all'
       || (tab === 'finished' ? isFinished(h) : !isFinished(h)));
     if (sort === 'oldest') {
       arr = [...arr].sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0));
     } else if (sort === 'title') {
       arr = [...arr].sort((a, b) => (a.title || '').localeCompare(b.title || '', 'zh'));
+    } else {
+      arr = [...arr].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
     }
     return arr;
-  }, [items, tab, sort]);
+  }, [merged, tab, sort]);
 
   const openItem = async (h) => {
     if (editing) return;
@@ -135,10 +150,12 @@ export default function History({ onPlay, onGoBrowse }) {
         </div>
       )}
 
+      {cloudLoading && <div className="hist-cloud-hint">正在同步红果云端观看记录…</div>}
+      {cloudError && <div className="hist-cloud-hint error">{cloudError}</div>}
       {shown.length === 0 ? (
         <div className="hist-empty">
-          <div className="empty">{tab === 'all' ? '还没有观看记录' : '这个分类下还没有记录'}</div>
-          <button className="primary-btn" onClick={onGoBrowse}>去逛逛</button>
+          <div className="empty">{cloudLoading ? '' : (tab === 'all' ? '还没有观看记录' : '这个分类下还没有记录')}</div>
+          {!cloudLoading && <button className="primary-btn" onClick={onGoBrowse}>去逛逛</button>}
         </div>
       ) : (
         <div className="hist-grid">
@@ -149,8 +166,9 @@ export default function History({ onPlay, onGoBrowse }) {
                   ? <img src={h.cover} alt={h.title || ''} loading="lazy" />
                   : <div className="cover-ph">暂无封面</div>}
                 {h.badge && <span className="hist-badge">{h.badge}</span>}
+                {h.cloud && <span className="hist-badge cloud-badge">红果</span>}
                 {opening === h.seriesId && <span className="hist-badge loading-badge">加载中…</span>}
-                {editing && (
+                {editing && !h.cloud && (
                   <button className="hist-del" onClick={(e) => del(e, h.seriesId)} aria-label="删除">✕</button>
                 )}
               </div>

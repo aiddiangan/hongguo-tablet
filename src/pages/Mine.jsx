@@ -3,7 +3,7 @@ import { getEpisodes } from '../api.js';
 import History from './History.jsx';
 import {
   getStatus, startLogin, pollLogin, cancelLogin, logout, getFollowing, getReservations,
-  sendSmsCode, loginWithSms, continueSmsVerification, getFavorites,
+  sendSmsCode, loginWithSms, continueSmsVerification, getFavorites, getCloudHistory,
 } from '../account.js';
 
 const EMPTY_TEXT = {
@@ -17,6 +17,9 @@ export default function Mine({ onPlay, onGoBrowse }) {
   const [account, setAccount] = useState(null);
   const [tab, setTab] = useState('favorites');
   const [rows, setRows] = useState([]);
+  const [cloudHistory, setCloudHistory] = useState([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [qr, setQr] = useState(null);
@@ -55,6 +58,16 @@ export default function Mine({ onPlay, onGoBrowse }) {
     } finally { setLoading(false); }
   };
 
+  const loadCloudHistory = async () => {
+    setCloudLoading(true); setCloudError('');
+    try {
+      setCloudHistory(await getCloudHistory() || []);
+    } catch (e) {
+      setCloudHistory([]);
+      setCloudError('红果云端历史同步失败：' + (e.message || '请稍后重试'));
+    } finally { setCloudLoading(false); }
+  };
+
   const checkStatus = async () => {
     setStatus('loading'); setError('');
     try {
@@ -63,6 +76,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
         setAccount(result.account);
         setStatus('signed-in');
         await loadList(tab);
+        loadCloudHistory();
       } else {
         setAccount(null);
         setStatus('signed-out');
@@ -93,6 +107,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
         setAccount(result.account);
         setStatus('signed-in');
         await loadList(tab);
+        loadCloudHistory();
       }
     } catch (e) {
       if (token !== generation.current) return;
@@ -156,6 +171,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
     setStatus('signed-in');
     setCode('');
     await loadList(tab);
+    loadCloudHistory();
   };
 
   const doSmsLogin = async () => {
@@ -182,7 +198,8 @@ export default function Mine({ onPlay, onGoBrowse }) {
     generation.current++;
     stopPoll();
     await logout();
-    setAccount(null); setRows([]); setStatus('signed-out'); setError('');
+    setAccount(null); setRows([]); setCloudHistory([]); setCloudError('');
+    setStatus('signed-out'); setError('');
     setPhone(''); setCode(''); setCountdown(0); setVerification(null); setVerifyNote('');
     setLoginMode('qr');
     beginQr();
@@ -196,8 +213,18 @@ export default function Mine({ onPlay, onGoBrowse }) {
   const openRow = async (row) => {
     setOpening(row.seriesId); setError('');
     try {
+      // 预约里尚未上线的剧没有分集，提前拦截，避免误报"分集列表为空"。
+      if (Number(row.publishAt) > Date.now()) {
+        const day = new Date(row.publishAt).toLocaleDateString('zh-CN');
+        setError(`《${row.title}》预计 ${day} 上线，暂无可播放内容。`);
+        return;
+      }
       const data = await getEpisodes(row.seriesId);
       const episodes = data.episodes || [];
+      if (!episodes.length) {
+        setError(`《${row.title}》暂无可播放分集，可能尚未上线。`);
+        return;
+      }
       const wanted = Number(row.lastEpisode) > 0 ? Number(row.lastEpisode) : 1;
       const start = episodes.some(e => Number(e.vid_index) === wanted) ? wanted : (Number(episodes[0]?.vid_index) || 1);
       onPlay(row.seriesId, episodes, start, {
@@ -309,10 +336,10 @@ export default function Mine({ onPlay, onGoBrowse }) {
             <button className={tab === 'following' ? 'active' : ''} onClick={() => switchTab('following')}>追更</button>
             <button className={tab === 'reservations' ? 'active' : ''} onClick={() => switchTab('reservations')}>预约</button>
             <button className={tab === 'history' ? 'active' : ''} onClick={() => switchTab('history')}>历史</button>
-            <button className="mine-refresh" onClick={() => loadList(tab)} disabled={loading || tab === 'history'}>{loading ? '同步中…' : '刷新'}</button>
+            <button className="mine-refresh" onClick={() => { if (tab === 'history') loadCloudHistory(); else loadList(tab); }} disabled={loading || cloudLoading}>{loading || cloudLoading ? '同步中…' : '刷新'}</button>
           </div>
           {tab === 'history' ? (
-            <History onPlay={onPlay} onGoBrowse={onGoBrowse} />
+            <History onPlay={onPlay} onGoBrowse={onGoBrowse} cloudItems={cloudHistory} cloudLoading={cloudLoading} cloudError={cloudError} />
           ) : (
           <>
           {error && <div className="alert">{error}</div>}

@@ -186,6 +186,9 @@ body.native-playing { background: #000 !important; }
   color: #fff; font-size: 10px; padding: 3px 7px; border-radius: 5px;
 }
 .hist-badge.loading-badge { left: 6px; right: auto; top: 6px; bottom: auto; background: var(--accent); }
+.hist-badge.cloud-badge { left: 6px; right: auto; top: 6px; bottom: auto; background: var(--accent); }
+.hist-cloud-hint { background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+.hist-cloud-hint.error { background: #fff3f4; color: #c33; }
 .hist-del {
   position: absolute; left: 6px; top: 6px; width: 28px; height: 28px; border: none;
   border-radius: 50%; background: rgba(0,0,0,0.68); color: #fff; font-size: 14px;

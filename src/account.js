@@ -477,31 +477,79 @@ function pickText(source, keys) {
   return '';
 }
 
-/** 红果 App「我的 → 收藏」云端书架。 */
+/** 红果 App「我的 → 历史」云端观看记录（含看到第几集/总集数）。 */
+export async function getCloudHistory() {
+  const payload = await signedGet('/reading/bookapi/read_history/list/v1/', {
+    book_type: '2', limit: '0', offset: '0', last_min_read_timestamp_ms: '0',
+    full_field: 'true', is_first_load: 'true', query_soft_deleted: 'false',
+  });
+  const data = responseData(payload);
+  const rows = data.data_list;
+  if (!Array.isArray(rows)) throw new Error('红果观看历史格式已变化');
+  const out = [];
+  const seen = new Set();
+  for (const row of rows) {
+    if (!row || row.is_delete) continue;
+    const seriesId = pickText(row, ['book_id_str', 'book_id', 'series_id']);
+    if (!/^\d{1,30}$/.test(seriesId) || !/[1-9]/.test(seriesId) || seen.has(seriesId)) continue;
+    seen.add(seriesId);
+    const stamp = Number(row.read_timestamp_ms || row.last_watch_time) || 0;
+    const idx = Number(row.vid_index) || 0;
+    const total = Number(row.episode_cnt || row.episode_count) || 0;
+    out.push({
+      seriesId,
+      title: pickText(row, ['series_title', 'book_name']) || `剧集 ${seriesId}`,
+      cover: cleanCover(pickText(row, ['series_cover_url', 'thumb_url', 'cover'])),
+      current: idx > 0 ? idx : 1,
+      total,
+      updatedAt: stamp > 0 && stamp < 10_000_000_000 ? stamp * 1000 : stamp,
+      cloud: true,
+    });
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
+}
+
+/** 红果 App「我的 → 收藏」云端书架。
+ *  官方 `/reading/bookapi/bookshelf/video/info/v1/` 的 video_shelf_info 每项把剧集放在
+ *  video_data 里；`/video/list/v`（lq 主机）也可能返回同样结构。两个接口都试，字段按
+ *  「外层优先、内层兜底」逐个尝试，与桌面版验证过的解析保持一致。 */
 export async function getFavorites() {
   const options = { preserveLargeIntegerFields: ['series_id', 'book_id', 'video_id'] };
-  let payload = await signedCall('GET', '/reading/bookapi/bookshelf/video/list/v', {}, FAVORITES_HOST, options);
-  if (!payload?.data || typeof payload.data !== 'object') {
-    payload = await signedCall('GET', '/reading/bookapi/bookshelf/video/info/v1/', {}, ACCOUNT_HOST, options);
+  const paths = [
+    ['/reading/bookapi/bookshelf/video/info/v1/', ACCOUNT_HOST],
+    ['/reading/bookapi/bookshelf/video/list/v', FAVORITES_HOST],
+  ];
+  let payload = null;
+  let lastError = null;
+  for (const [path, host] of paths) {
+    try {
+      const candidate = await signedCall('GET', path, {}, host, options);
+      const data = candidate?.data && typeof candidate.data === 'object' ? candidate.data : null;
+      if (data && Object.prototype.hasOwnProperty.call(data, 'video_shelf_info') && Array.isArray(data.video_shelf_info)) {
+        payload = candidate;
+        break;
+      }
+    } catch (e) { lastError = e; }
   }
-  const data = payload?.data && typeof payload.data === 'object' ? payload.data : { video_shelf_info: [] };
-  if (!Object.prototype.hasOwnProperty.call(data, 'video_shelf_info')) throw new Error('红果收藏数据格式已变化');
-  const rows = data.video_shelf_info == null ? [] : data.video_shelf_info;
-  if (!Array.isArray(rows)) throw new Error('红果收藏数据格式已变化');
+  if (!payload) {
+    if (lastError) throw lastError;
+    return [];
+  }
+  const rows = payload.data.video_shelf_info || [];
   const out = [];
   const seen = new Set();
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const video = row.video_data && typeof row.video_data === 'object' ? row.video_data : row;
-    const seriesId = pickText(video, ['series_id']) || pickText(row, ['series_id', 'book_id']);
-    const title = pickText(row, ['series_title']) || pickText(video, ['title']) || pickText(row, ['book_name']);
-    if (!/^\d{6,30}$/.test(seriesId) || !title || seen.has(seriesId)) continue;
+    const seriesId = pickText(video, ['series_id']) || pickText(video, ['book_id']) || pickText(row, ['series_id', 'book_id']);
+    const title = pickText(row, ['series_title']) || pickText(video, ['series_title', 'title']) || pickText(row, ['book_name', 'title']);
+    if (!/^\d{1,30}$/.test(seriesId) || !/[1-9]/.test(seriesId) || seen.has(seriesId)) continue;
     seen.add(seriesId);
     const count = Number(video.episode_cnt ?? video.episode_count ?? row.episode_cnt ?? 0);
-    const stamp = Number(row.collect_time ?? 0);
+    const stamp = Number(row.collect_time ?? video.collect_time ?? 0);
     out.push({
       seriesId, title,
-      cover: cleanCover(pickText(row, ['series_cover_url']) || pickText(video, ['cover', 'cover_url', 'thumb_url']) || pickText(row, ['thumb_url'])),
+      cover: cleanCover(pickText(row, ['series_cover_url']) || pickText(video, ['cover', 'cover_url', 'thumb_url', 'series_cover_url']) || pickText(row, ['thumb_url'])),
       episodeCount: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0,
       collectedAt: stamp > 0 && stamp < 10_000_000_000 ? stamp * 1000 : stamp,
     });
@@ -545,8 +593,11 @@ export async function setFavorite(seriesId, favorite) {
   if (codes.some(code => code !== undefined && String(code) !== '0')) {
     throw smsError(response, '红果未接受此次收藏操作');
   }
-  const rows = await getFavorites();
-  const actual = rows.some(row => row.seriesId === sid);
-  if (actual !== favorite) throw new Error('收藏状态尚未同步，请稍后刷新确认');
+  // 写入接口返回 code 0 即表示红果已接受。云端书架存在同步延迟，
+  // 回读只做尽力确认：读不通或暂未生效都不能把已成功的收藏判成失败。
+  try {
+    const rows = await getFavorites();
+    if (rows.some(row => row.seriesId === sid) === favorite) return favorite;
+  } catch (_) { /* 回读失败不影响写入结果 */ }
   return favorite;
 }
