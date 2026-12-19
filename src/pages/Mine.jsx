@@ -27,6 +27,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
   const [countdown, setCountdown] = useState(0);
   const [smsBusy, setSmsBusy] = useState(false);
   const [verification, setVerification] = useState(null);
+  const [verifyNote, setVerifyNote] = useState('');
   const [opening, setOpening] = useState('');
   const pollTimer = useRef(null);
   const generation = useRef(0);
@@ -123,7 +124,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
     generation.current++;
     cancelLogin();
     setQr(null); setQrStatus('');
-    setError(''); setVerification(null);
+    setError(''); setVerification(null); setVerifyNote('');
     setLoginMode(next);
   };
 
@@ -139,7 +140,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
     try {
       const result = await sendSmsCode(phone);
       setCountdown(result.retryAfter);
-      setVerification(null);
+      setVerification(null); setVerifyNote('');
     } catch (e) {
       setError(e.message || '验证码发送失败');
     } finally { setSmsBusy(false); }
@@ -167,12 +168,14 @@ export default function Mine({ onPlay, onGoBrowse }) {
   };
 
   const doContinueVerification = async () => {
-    setSmsBusy(true); setError('');
+    setSmsBusy(true); setError(''); setVerifyNote('正在向红果确认短信验证…');
     try {
-      await finishSmsLogin(await continueSmsVerification());
+      await finishSmsLogin(await continueSmsVerification(({ attempt }) => {
+        setVerifyNote(`正在等待红果确认短信…（第 ${attempt} 次，请稍候）`);
+      }));
     } catch (e) {
       setError(e.message || '手机验证未完成');
-    } finally { setSmsBusy(false); }
+    } finally { setSmsBusy(false); setVerifyNote(''); }
   };
 
   const doLogout = async () => {
@@ -180,7 +183,7 @@ export default function Mine({ onPlay, onGoBrowse }) {
     stopPoll();
     await logout();
     setAccount(null); setRows([]); setStatus('signed-out'); setError('');
-    setPhone(''); setCode(''); setCountdown(0); setVerification(null);
+    setPhone(''); setCode(''); setCountdown(0); setVerification(null); setVerifyNote('');
     setLoginMode('qr');
     beginQr();
   };
@@ -272,8 +275,12 @@ export default function Mine({ onPlay, onGoBrowse }) {
                 </label>
                 {verification && (
                   <div className="mine-verify">
-                    <p>红果要求先完成一次手机验证：请用手机发送短信 <b>{verification.content}</b> 至 <b>{verification.destination}</b>。</p>
-                    <button className="mine-btn" disabled={smsBusy} onClick={doContinueVerification}>已完成验证，继续登录</button>
+                    <p>红果要求先完成一次手机验证：请用手机只发送<strong>一条</strong>短信 <b>{verification.content}</b> 至 <b>{verification.destination}</b>。</p>
+                    <p className="mine-verify-warn">只需发一次。重复发送可能触发风控，导致验证失败。发完后点下方按钮，App 会自动等待红果确认（约 5–90 秒），期间请勿重复发短信。</p>
+                    <button className="mine-btn" disabled={smsBusy} onClick={doContinueVerification}>
+                      {smsBusy ? '正在确认…' : '已发送短信，继续登录'}
+                    </button>
+                    {verifyNote && <p className="mine-status">{verifyNote}</p>}
                   </div>
                 )}
                 <button className="mine-btn primary mine-sms-submit" disabled={smsBusy || !/^1\d{10}$/.test(phone) || !code} onClick={doSmsLogin}>

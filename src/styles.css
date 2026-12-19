@@ -247,6 +247,7 @@ body.native-playing { background: #000 !important; }
 .mine-sms-submit { width: 100%; margin-top: 4px; }
 .mine-verify { background: var(--accent-soft); border-radius: 10px; padding: 12px; }
 .mine-verify p { color: #555 !important; }
+.mine-verify .mine-verify-warn { color: #d9762a !important; font-size: 12px; }
 .mine-verify .mine-btn { margin-top: 8px; }
 .mine-login-card {
   background: var(--card); border-radius: 14px; padding: 22px; box-shadow: var(--shadow);

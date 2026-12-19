@@ -301,12 +301,18 @@ async function exchangeSmsCode(retry = false) {
       .find(item => item && (item.channel_mobile || item.sms_content));
     let destination = way?.channel_mobile || '';
     if (Array.isArray(destination)) destination = destination[0] || '';
-    let event = way?.event_params || {};
-    if (typeof event === 'string') { try { event = JSON.parse(event); } catch (_) { event = {}; } }
+    const parseEvent = value => {
+      if (value && typeof value === 'object') return value;
+      if (typeof value === 'string') { try { return JSON.parse(value); } catch (_) { return {}; } }
+      return {};
+    };
+    // 官方参考从 data 顶层 event_params 取 log_id；个别响应也可能放在方式对象里，这里都兼容。
+    const event = { ...parseEvent(way?.event_params), ...parseEvent(data.event_params) };
     flow.challenge = {
       encryptUid: String(data.encrypt_uid), smsCodeKey: String(data.sms_code_key),
+      mobileTicket: String(data.mobile_ticket || ''),
       destination: String(destination), content: String(way?.sms_content || ''),
-      logId: String(event?.log_id || ''),
+      logId: String(event.log_id || ''),
     };
     return { status: 'verification_required', verification: {
       destination: flow.challenge.destination, content: flow.challenge.content, expiresIn: 300,
@@ -334,8 +340,10 @@ export async function loginWithSms(phone, code) {
   return exchangeSmsCode(false);
 }
 
-/** 用户在手机上完成官方要求的短信上行后，点按钮续接登录。 */
-export async function continueSmsVerification() {
+/** 用户在手机上完成官方要求的短信上行后，点按钮续接登录。
+ *  上行短信是异步确认的：发完短信后红果要等运营商送达才核实，
+ *  官方对"尚未确认"返回错误码 1045，需要在几分钟内间隔重试，而不是立刻判失败。 */
+export async function continueSmsVerification(onProgress) {
   const flow = smsFlow;
   if (!flow?.challenge) throw new Error('没有待完成的手机验证');
   const form = {
@@ -347,10 +355,26 @@ export async function continueSmsVerification() {
     biz_params: JSON.stringify({ passport_mfa_retry_tag: '1', sms_code_key: flow.challenge.smsCodeKey }),
     new_authn_sdk_log_id: flow.challenge.logId,
   };
-  const payload = await signedCall('POST', '/passport/upsms/verify/', {}, ACCOUNT_HOST, { passport: true, form });
-  const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
-  if (!String(data.ticket || data.verify_ticket || '')) throw new Error('红果尚未确认手机验证，请完成后再点继续');
-  return exchangeSmsCode(true);
+  // 最多等待约 90 秒，每 5 秒确认一次；期间红果异步核实上行短信。
+  const deadline = Date.now() + 90_000;
+  let attempt = 0;
+  while (true) {
+    attempt += 1;
+    if (typeof onProgress === 'function') onProgress({ attempt });
+    const payload = await signedCall('POST', '/passport/upsms/verify/', {}, ACCOUNT_HOST, { passport: true, form });
+    const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+    if (String(data.ticket || data.verify_ticket || '')) return exchangeSmsCode(true);
+    const code = String(data.error_code ?? payload?.error_code ?? payload?.code ?? '');
+    // 1045 = 官方定义的"红果尚未确认手机验证"，继续等；其它业务错误直接抛出。
+    if (code === '1045') {
+      if (Date.now() >= deadline) {
+        throw new Error('红果还未确认短信验证。请确认只发送了一次短信，稍等几秒后再点继续，不要重复发短信。');
+      }
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      continue;
+    }
+    throw smsError(payload, '红果尚未确认手机验证，请完成后再点继续');
+  }
 }
 
 export async function logout() {
