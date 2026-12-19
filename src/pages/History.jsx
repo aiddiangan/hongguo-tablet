@@ -35,7 +35,10 @@ export default function History({ onPlay, onGoBrowse, cloudItems = [], cloudLoad
   const longPressed = useRef(false);
 
   const refresh = () => { setItems(listHistory()); setHidden(listHiddenHistory()); };
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    refresh();
+    return () => clearTimeout(pressTimer.current);
+  }, []);
 
   // 本地记录 + 红果云端记录合并，按 seriesId 去重（云端优先），并过滤掉本地隐藏的条目。
   const merged = useMemo(() => {
