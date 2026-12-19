@@ -393,9 +393,10 @@ function signedMetadataRequest(apiPath, values = {}, payload = null) {
 }
 
 // Account reads use the registered device identity plus the website login cookie.
-function signedAccountRequest(apiPath, values = {}, identity) {
+function signedAccountRequest(apiPath, values = {}, identity, host = 'api5-normal-sinfonlinea.fqnovel.com') {
     if (!['/reading/user/info/v1/', '/reading/bookapi/read_history/list/v1/', '/reading/bookapi/read_progress/list/v1/',
-        '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookshelf/video/info/v1/'].includes(apiPath)) {
+        '/reading/bookapi/multi-detail/v1/', '/reading/bookapi/bookshelf/video/info/v1/',
+        '/novel/articleapi/relation/get_user_action/v1/', '/reading/user/subscribe/list/v1/'].includes(apiPath)) {
         throw new Error('不支持的账号接口');
     }
     if (![identity?.device_id, identity?.iid].every(value => typeof value === 'string' && /^\d{1,30}$/.test(value) && /[1-9]/.test(value))
@@ -409,7 +410,7 @@ function signedAccountRequest(apiPath, values = {}, identity) {
     for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = pythonUrlEncode({ ...values, ...device, ts: String(khronos), _rticket: String(requestTicket) });
-        url = `https://api5-normal-sinfonlinea.fqnovel.com${apiPath}?${query}`;
+        url = `https://${host}${apiPath}?${query}`;
         if (branchOf(url, null, khronos) === 0) break;
         if (n === 127) throw new Error('无法生成账号请求签名');
     }
@@ -1076,4 +1077,11 @@ function parseSearchResults(response) {
     return out;
 }
 
-module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+// Account reads need the same anonymous App device identity as playback.
+async function getAccountIdentity() {
+    const identity = await playbackDevice.getPlaybackDevice(requestJson);
+    if (!identity?.device_id || !identity?.iid || !identity?.cdid) throw new Error('账号设备身份无效');
+    return { device_id: identity.device_id, iid: identity.iid, cdid: identity.cdid };
+}
+
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };

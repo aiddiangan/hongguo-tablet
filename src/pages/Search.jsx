@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { searchSeries, getEpisodes } from '../api.js';
+import {
+  listSearchHistory, saveSearchTerm, removeSearchTerm, clearSearchHistory,
+} from '../search-history.js';
 
 export default function Search({ onPlay }) {
   const [kw, setKw] = useState('');
@@ -7,15 +10,20 @@ export default function Search({ onPlay }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [opening, setOpening] = useState('');
+  const [history, setHistory] = useState([]);
 
-  const doSearch = async (e) => {
+  useEffect(() => { setHistory(listSearchHistory()); }, []);
+
+  const doSearch = async (e, term) => {
     if (e) e.preventDefault();
-    const key = kw.trim();
+    const key = String(term ?? kw).trim();
     if (!key) return;
+    setKw(key);
     setLoading(true); setError(''); setResults([]);
     try {
       const res = await searchSeries(key);
       setResults(res.results || []);
+      setHistory(saveSearchTerm(key));
       if (!res.results?.length) setError(`没有找到与「${key}」相关的短剧`);
     } catch (err) {
       setError('搜索失败：' + err.message);
@@ -45,6 +53,25 @@ export default function Search({ onPlay }) {
         <input value={kw} onChange={e => setKw(e.target.value)} placeholder="输入剧名搜索" aria-label="搜索剧名" />
         <button type="submit" disabled={loading}>{loading ? '搜索中…' : '搜索'}</button>
       </form>
+
+      {history.length > 0 && (
+        <div className="search-history">
+          <div className="search-history-head">
+            <span>搜索历史</span>
+            <button type="button" onClick={() => setHistory(clearSearchHistory())}>清空</button>
+          </div>
+          <div className="search-history-terms">
+            {history.map(term => (
+              <span className="search-history-term" key={term}>
+                <button type="button" onClick={() => doSearch(null, term)}>{term}</button>
+                <button type="button" className="search-history-remove"
+                  aria-label={`删除搜索历史：${term}`}
+                  onClick={() => setHistory(removeSearchTerm(term))}>×</button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {error && <div className="alert">{error}</div>}
 

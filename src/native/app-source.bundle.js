@@ -5235,13 +5235,15 @@ var require_app_source = __commonJS({
       }
       return { url, headers, body };
     }
-    function signedAccountRequest(apiPath, values = {}, identity) {
+    function signedAccountRequest(apiPath, values = {}, identity, host = "api5-normal-sinfonlinea.fqnovel.com") {
       if (![
         "/reading/user/info/v1/",
         "/reading/bookapi/read_history/list/v1/",
         "/reading/bookapi/read_progress/list/v1/",
         "/reading/bookapi/multi-detail/v1/",
-        "/reading/bookapi/bookshelf/video/info/v1/"
+        "/reading/bookapi/bookshelf/video/info/v1/",
+        "/novel/articleapi/relation/get_user_action/v1/",
+        "/reading/user/subscribe/list/v1/"
       ].includes(apiPath)) {
         throw new Error("\u4E0D\u652F\u6301\u7684\u8D26\u53F7\u63A5\u53E3");
       }
@@ -5264,7 +5266,7 @@ var require_app_source = __commonJS({
       for (let n = 0; n < 128; n += 1) {
         requestTicket = ticketBase + n;
         query = pythonUrlEncode({ ...values, ...device, ts: String(khronos), _rticket: String(requestTicket) });
-        url = `https://api5-normal-sinfonlinea.fqnovel.com${apiPath}?${query}`;
+        url = `https://${host}${apiPath}?${query}`;
         if (branchOf(url, null, khronos) === 0) break;
         if (n === 127) throw new Error("\u65E0\u6CD5\u751F\u6210\u8D26\u53F7\u8BF7\u6C42\u7B7E\u540D");
       }
@@ -5955,7 +5957,12 @@ var require_app_source = __commonJS({
       walk(data);
       return out;
     }
-    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+    async function getAccountIdentity() {
+      const identity = await playbackDevice.getPlaybackDevice(requestJson);
+      if (!identity?.device_id || !identity?.iid || !identity?.cdid) throw new Error("\u8D26\u53F7\u8BBE\u5907\u8EAB\u4EFD\u65E0\u6548");
+      return { device_id: identity.device_id, iid: identity.iid, cdid: identity.cdid };
+    }
+    module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, searchAppSeries, signedSearchRequest, signedMetadataRequest, signedAccountRequest, getAccountIdentity, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
   }
 });
 export default require_app_source();
